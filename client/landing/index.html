@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Threadline - follow the links a domain leaves behind</title>
+    <meta name="description" content="Threadline is an open-source, local link-analysis framework. Start from one entity, run transforms, and explore the graph that comes back.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;500&family=Atkinson+Hyperlegible+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./landing.css">
+  </head>
+  <body id="top">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="nav">
+      <div class="container nav__inner">
+        <a class="wordmark" href="#top" aria-label="Threadline home">Threadline</a>
+        <nav class="nav__links" aria-label="Sections">
+          <a href="#seed">Entities</a>
+          <a href="#contract">Transforms</a>
+          <a href="#graph">Graph</a>
+          <a href="#pivot">Pivot</a>
+          <a href="/app/" target="_blank" rel="noopener">Dashboard</a>
+        </nav>
+        <a class="nav__action" href="#install">Install</a>
+      </div>
+    </header>
+    <main id="main">
+      <section class="hero" aria-labelledby="hero-title">
+        <figure class="hero-field" data-slot="hero" data-kind="product" data-alt="A three-dimensional Earth with schematic attack paths between sample nodes, not live data" role="img" aria-label="A rendered Earth with sample nodes and schematic attack paths between them; this is an illustration, not live traffic">
+          <figcaption>Sample paths - not live traffic</figcaption>
+          <div class="globe-stage map" role="img" aria-label="Diagram of the sample network on a rendered Earth, with schematic attack paths between sample nodes">
+            <svg class="globe-fallback" viewBox="0 0 600 600" aria-hidden="true">
+              <defs><clipPath id="globe-clip"><circle cx="300" cy="300" r="220" /></clipPath></defs>
+              <image href="./assets/earth.jpg" x="-140" y="80" width="880" height="440" preserveAspectRatio="none" clip-path="url(#globe-clip)" />
+              <g class="flow">
+                <circle cx="300" cy="300" r="220" />
+                <ellipse cx="300" cy="300" rx="220" ry="76" />
+                <ellipse cx="300" cy="300" rx="220" ry="150" />
+                <ellipse cx="300" cy="300" rx="76" ry="220" />
+                <ellipse cx="300" cy="300" rx="150" ry="220" />
+                <path class="traffic" d="M180 210 Q300 110 420 210" />
+                <path class="traffic" d="M180 210 Q250 300 150 330" />
+                <path class="traffic" d="M180 210 Q200 90 250 150" />
+                <path class="traffic" d="M180 210 Q320 370 380 450" />
+                <path class="traffic" d="M420 210 Q490 110 450 320" />
+                <path class="traffic" d="M420 210 Q320 120 250 150" />
+                <path class="traffic" d="M420 210 Q510 350 380 450" />
+                <path class="traffic" d="M150 330 Q280 430 450 320" />
+                <path class="traffic" d="M150 330 Q250 470 380 450" />
+                <path class="traffic" d="M250 150 Q400 130 450 320" />
+                <path class="traffic" d="M300 300 Q360 110 420 210" />
+                <path class="traffic" d="M300 300 Q200 430 380 450" />
+                <circle class="globe-node" cx="180" cy="210" r="5" />
+                <circle class="globe-node" cx="420" cy="210" r="5" />
+                <circle class="globe-node" cx="150" cy="330" r="5" />
+                <circle class="globe-node" cx="450" cy="320" r="5" />
+                <circle class="globe-node" cx="250" cy="150" r="5" />
+                <circle class="globe-node" cx="380" cy="450" r="5" />
+                <circle class="globe-seed" cx="300" cy="300" r="7" />
+              </g>
+            </svg>
+            <div class="globe-canvas" id="globe" aria-hidden="true"></div>
+          </div>
+        </figure>
+        <div class="container hero__inner">
+          <div class="hero__copy">
+            <h1 id="hero-title">Threadline links domains, emails and hosts.</h1>
+            <p class="lead">Seed an entity, run transforms, and pivot through what the sources return.</p>
+            <button class="key key--primary" type="button" data-copy="uv sync && uv run uvicorn threadline.main:app --reload --port 8000">Copy install command</button>
+          </div>
+          <div class="cmd" id="install">
+            <span class="cmd__label">Run locally</span>
+            <code class="cmd__text">uv sync &&amp; uv run uvicorn threadline.main:app --reload --port 8000</code>
+            <button class="key key--quiet" type="button" data-copy="uv sync && uv run uvicorn threadline.main:app --reload --port 8000">Copy</button>
+          </div>
+        </div>
+      </section>
+
+
+      <section class="section section--seed" id="seed" aria-labelledby="seed-title">
+        <div class="container">
+          <div class="section__head">
+            <h2 id="seed-title">Start from one entity</h2>
+            <p class="lead">Typed nodes and property maps, familiar from Maltego, carry every finding.</p>
+          </div>
+          <div class="table-wrap">
+          <table class="spec">
+            <caption class="visually-hidden">Entity types Threadline stores and their first pivots</caption>
+            <thead>
+              <tr><th scope="col">Entity type</th><th scope="col">What it holds</th><th scope="col">First pivot</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Domain</th><td>A name and its properties</td><td>Subdomains, DNS, certificates</td></tr>
+              <tr><th scope="row">IP address</th><td>An IPv4 or IPv6 host</td><td>Reverse DNS, services</td></tr>
+              <tr><th scope="row">Email address</th><td>An address and its domain</td><td>Its domain</td></tr>
+              <tr><th scope="row">Username</th><td>An account handle</td><td>None yet</td></tr>
+              <tr><th scope="row">URL</th><td>A host, path and query</td><td>None yet</td></tr>
+            </tbody>
+          </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section--contract" id="contract" aria-labelledby="contract-title">
+        <div class="container">
+          <div class="section__head section__head--split">
+            <h2 id="contract-title">Run a transform</h2>
+            <p class="lead">A manifest and an executable. JSON in, JSON out.</p>
+          </div>
+          <div class="panels">
+            <div class="pane">
+              <p class="pane__name">transforms/domain_to_subdomains/manifest.json</p>
+              <pre class="pane__code">{
+  "name": "Domain to Subdomains (crt.sh)",
+  "input_type": "Domain",
+  "output_types": ["Domain"],
+  "requires_api_key": false,
+  "timeout_seconds": 30,
+  "command": ["python", "run.py"]
+}</pre>
+            </div>
+            <div class="pane">
+              <p class="pane__name">stdout</p>
+              <pre class="pane__code">[
+  {"type": "Domain", "value": "www.example.com"},
+  {"type": "Edge", "source": "example.com",
+   "target": "www.example.com",
+   "label": "Subdomain of",
+   "transform": "Domain to Subdomains (crt.sh)"}
+]</pre>
+            </div>
+          </div>
+          <p class="contract-note">The runner owns timeouts and limits. A transform owns its source. Public or licensed sources decide what the graph shows.</p>
+        </div>
+      </section>
+
+      <section class="section section--graph" id="graph" aria-labelledby="graph-title">
+        <div class="container">
+          <div class="section__head">
+            <h2 id="graph-title">Read the graph</h2>
+            <p class="lead">New entities land beside the seed, joined by the transform that found them.</p>
+          </div>
+          <figure class="map-panel" data-slot="demo-2" data-kind="product" data-alt="A sample Threadline network map: a domain seed joined to subdomains, DNS records, an email domain and an address" role="img" aria-label="Sample network map: example.com is joined by transform-labelled edges to subdomains, DNS records, an email domain and an address; www.example.com is selected and shows its edges">
+            <figcaption>example.com - sample investigation</figcaption>
+            <div class="map-wrap">
+              <svg class="map" viewBox="0 0 1000 460" aria-hidden="true">
+                <line x1="240" y1="222" x2="600" y2="60" />
+                <line x1="240" y1="222" x2="600" y2="130" />
+                <line x1="240" y1="222" x2="600" y2="200" />
+                <line x1="240" y1="222" x2="600" y2="270" />
+                <line x1="240" y1="222" x2="600" y2="340" />
+                <line x1="240" y1="222" x2="600" y2="410" />
+                <rect x="40" y="200" width="200" height="44" />
+                <text x="56" y="228">example.com</text>
+                <rect class="is-selected" x="600" y="40" width="220" height="40" />
+                <text x="612" y="66">www.example.com</text>
+                <rect x="600" y="110" width="220" height="40" />
+                <text x="612" y="136">api.example.com</text>
+                <rect x="600" y="180" width="220" height="40" />
+                <text x="612" y="206">ns1.example.com</text>
+                <rect x="600" y="250" width="220" height="40" />
+                <text x="612" y="276">admin@example.com</text>
+                <rect x="600" y="320" width="220" height="40" />
+                <text x="612" y="346">example.org</text>
+                <rect x="600" y="390" width="220" height="40" />
+                <text x="612" y="416">93.184.216.34</text>
+                <text class="map__edge" x="840" y="64">crt.sh</text>
+                <text class="map__edge" x="840" y="134">crt.sh</text>
+                <text class="map__edge" x="840" y="204">DNS</text>
+                <text class="map__edge" x="840" y="274">WHOIS</text>
+                <text class="map__edge" x="840" y="344">Email to Domain</text>
+                <text class="map__edge" x="840" y="414">Domain to IP</text>
+              </svg>
+            </div>
+            <div class="map-text" aria-hidden="true"><div>example.com                         seed</div><div>  +-- www.example.com               selected</div><div>        +-- 93.184.216.34           A record</div><div>  +-- ns1.example.com               DNS</div><div>  +-- admin@example.com             WHOIS</div><div>  +-- example.org                   Email to Domain</div><div><span class="field__key">selected</span>   www.example.com</div><div><span class="field__key">in</span>       Subdomain of</div><div><span class="field__key">from</span>     example.com</div><div><span class="field__key">out</span>      A record -&gt; 93.184.216.34</div><div><span class="field__key">via</span>      crt.sh</div></div>
+            <ul class="legend">
+              <li>Subdomains from crt.sh</li>
+              <li>Name servers from DNS</li>
+              <li>Registrant from WHOIS</li>
+              <li>example.org from Email to Domain</li>
+              <li>93.184.216.34 from Domain to IP</li>
+            </ul>
+          </figure>
+          <p class="figure-caption">Transforms add nodes and edges; selecting one shows its edges. Sample values shown.</p>
+        </div>
+      </section>
+
+      <section class="section section--pivot" id="pivot" aria-labelledby="pivot-title">
+        <div class="container split">
+          <div class="split__copy">
+            <h2 id="pivot-title">Pivot, inspect, prune</h2>
+            <p class="lead">Any result becomes the next seed. Every edge keeps where it came from.</p>
+            <dl class="actions">
+              <dt>Expand</dt><dd>Run the transforms accepted by the selected entity type.</dd>
+              <dt>Inspect</dt><dd>Read its properties and the edge that produced it.</dd>
+              <dt>Prune</dt><dd>Delete one expansion without disturbing the rest of the graph.</dd>
+            </dl>
+          </div>
+          <div class="properties">
+            <p class="properties__title">Selected entity</p>
+            <dl>
+              <dt>Type</dt><dd>Domain</dd>
+              <dt>Value</dt><dd>www.example.com</dd>
+              <dt>Found by</dt><dd>Domain to Subdomains (crt.sh)</dd>
+              <dt>Edges</dt><dd>Subdomain of, A record</dd>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section--local" id="local" aria-labelledby="local-title">
+        <div class="container">
+          <h2 id="local-title">One SQLite file, on your machine</h2>
+          <p class="statement">Every entity, edge and API key stays in one SQLite file.</p>
+          <div class="component-rows">
+            <div><h3>Storage</h3><p>Entities, edges and investigation metadata in SQLite.</p></div>
+            <div><h3>Transform engine</h3><p>Finds manifests, validates them and runs each executable.</p></div>
+            <div><h3>Backend</h3><p>FastAPI and asyncio expose investigations, entities, transforms and settings.</p></div>
+            <div><h3>Client</h3><p>Cytoscape.js renders the graph in your browser.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band" id="close" aria-labelledby="close-title">
+        <div class="container band__inner">
+          <h2 id="close-title">Install it and start with one entity.</h2>
+          <div class="cmd">
+            <span class="cmd__label">Run locally</span>
+            <code class="cmd__text">uv sync &&amp; uv run uvicorn threadline.main:app --reload --port 8000</code>
+            <button class="key key--primary" type="button" data-copy="uv sync && uv run uvicorn threadline.main:app --reload --port 8000">Copy install command</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container">
+        <p class="footer__statement">Maltego-style link analysis, open source and local by default.</p>
+        <nav class="footer__links" aria-label="Footer">
+          <a href="#seed">Workflow</a>
+          <a href="#contract">Transform contract</a>
+          <a href="#install">Install</a>
+        </nav>
+        <p class="footer__meta">Use public or licensed sources only.</p>
+        <p class="footer__meta" data-credits>Earth imagery: NASA Earth Observatory, Blue Marble (public domain). Globe rendered with Three.js under the MIT license, see assets/THREE-LICENSE.txt.</p>
+      </div>
+    </footer>
+    <script>window.hallmarkSlots = (m) => { for (const [k, v] of Object.entries(m)) { const s = document.querySelector(`[data-slot="${k}"]`); if (!s) continue; const im = new Image(); im.src = typeof v === 'string' ? v : v.src; im.alt = (typeof v === 'object' && v.alt) || s.dataset.alt || ''; s.querySelectorAll(':scope > img').forEach((o) => o.remove()); s.prepend(im); } };
+document.querySelectorAll('[data-slot] img').forEach((i) => { if (i.complete && !i.naturalWidth) i.remove(); else i.addEventListener('error', () => i.remove(), { once: true }); });</script>
+    <script>
+      document.querySelectorAll('[data-copy]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          const label = button.dataset.label || button.textContent.trim();
+          button.dataset.label = label;
+          try {
+            await navigator.clipboard.writeText(button.dataset.copy);
+            button.textContent = 'Copied';
+            window.setTimeout(() => { button.textContent = label; }, 1800);
+          } catch (error) {
+            button.textContent = 'Select the command to copy';
+            window.setTimeout(() => { button.textContent = label; }, 3000);
+          }
+        });
+      });
+    </script>
+    <script src="./assets/three.min.js"></script>
+    <script src="./assets/earth-data.js"></script>
+    <script>
+      const mount = document.getElementById('globe');
+      const stage = document.querySelector('.globe-stage');
+      if (!mount || !stage) throw new Error('Globe mount is missing');
+
+      let renderer;
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      } catch (error) {
+        renderer = null;
+      }
+      if (renderer) {
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        mount.appendChild(renderer.domElement);
+        document.documentElement.classList.add('globe-live');
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+        camera.position.z = 3.55;
+        const globe = new THREE.Group();
+        globe.rotation.z = -0.14;
+        scene.add(globe);
+        scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+        const sunlight = new THREE.DirectionalLight(0xffffff, 1.6);
+        sunlight.position.set(3, 2, 4);
+        scene.add(sunlight);
+
+        const surface = document.createElement('canvas');
+        surface.width = 1;
+        surface.height = 1;
+        const surfaceContext = surface.getContext('2d', { willReadFrequently: true });
+        const tokenColor = (name) => {
+          surfaceContext.clearRect(0, 0, 1, 1);
+          surfaceContext.fillStyle = '#000000';
+          surfaceContext.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name);
+          surfaceContext.fillRect(0, 0, 1, 1);
+          const pixels = surfaceContext.getImageData(0, 0, 1, 1).data;
+          return new THREE.Color(pixels[0] / 255, pixels[1] / 255, pixels[2] / 255);
+        };
+        const cool = tokenColor('--color-cool');
+        const amber = tokenColor('--color-accent');
+        const bad = tokenColor('--color-bad');
+        const ok = tokenColor('--color-ok');
+        const rule = tokenColor('--color-rule-2');
+
+        const earthImage = new Image();
+        earthImage.onload = () => {
+          const loaded = new THREE.Texture(earthImage);
+          loaded.colorSpace = THREE.SRGBColorSpace;
+          loaded.anisotropy = renderer.capabilities.getMaxAnisotropy();
+          loaded.needsUpdate = true;
+          globe.add(new THREE.Mesh(
+            new THREE.SphereGeometry(1, 64, 48),
+            new THREE.MeshStandardMaterial({ map: loaded, roughness: 0.92, metalness: 0 })
+          ));
+          const graticule = new THREE.LineSegments(
+            new THREE.WireframeGeometry(new THREE.SphereGeometry(1.002, 24, 16)),
+            new THREE.LineBasicMaterial({ color: rule, transparent: true, opacity: 0.16 })
+          );
+          globe.add(graticule);
+          if (!running) renderer.render(scene, camera);
+        };
+        earthImage.src = window.EARTH_DATA;
+
+        const toVector = (latitude, longitude) => {
+          const phi = (90 - latitude) * Math.PI / 180;
+          const theta = (longitude + 180) * Math.PI / 180;
+          return new THREE.Vector3(
+            -Math.sin(phi) * Math.cos(theta),
+            Math.cos(phi),
+            Math.sin(phi) * Math.sin(theta)
+          );
+        };
+
+        const sampleNodes = [
+          { latitude: 31.5, longitude: 74.3, seed: true },
+          { latitude: 51.5, longitude: -0.1 },
+          { latitude: 38.9, longitude: -77.0 },
+          { latitude: 1.35, longitude: 103.8 },
+          { latitude: 40.7, longitude: -74.0 },
+          { latitude: 35.7, longitude: 139.7 },
+          { latitude: -33.9, longitude: 151.2 },
+          { latitude: 52.5, longitude: 13.4 },
+          { latitude: -23.6, longitude: -46.6 },
+          { latitude: 25.2, longitude: 55.3 },
+          { latitude: 19.1, longitude: 72.9 },
+          { latitude: -1.3, longitude: 36.8 },
+          { latitude: 37.8, longitude: -122.4 },
+          { latitude: 55.8, longitude: 37.6 },
+          { latitude: -36.8, longitude: 174.8 },
+          { latitude: 21.3, longitude: -157.8 },
+          { latitude: 22.3, longitude: 114.2 },
+          { latitude: 37.6, longitude: 127.0 },
+          { latitude: 14.6, longitude: 120.9 },
+          { latitude: 6.5, longitude: 3.4 },
+          { latitude: -1.3, longitude: 103.8 },
+          { latitude: -26.2, longitude: 28.0 },
+          { latitude: 30.0, longitude: 31.2 },
+          { latitude: -34.6, longitude: -58.4 },
+          { latitude: 4.7, longitude: -74.1 },
+          { latitude: 19.4, longitude: -99.1 },
+          { latitude: 49.3, longitude: -123.1 },
+          { latitude: 43.7, longitude: -79.4 },
+          { latitude: 48.9, longitude: 2.4 },
+          { latitude: 50.1, longitude: 8.7 },
+          { latitude: 41.0, longitude: 29.0 },
+          { latitude: 59.9, longitude: 30.3 }
+        ];
+        const positions = [];
+        const seedPositions = [];
+        for (const node of sampleNodes) {
+          const point = toVector(node.latitude, node.longitude);
+          (node.seed ? seedPositions : positions).push(point.x * 1.012, point.y * 1.012, point.z * 1.012);
+        }
+        const addDots = (coords, color, size) => {
+          const geometry = new THREE.BufferGeometry();
+          geometry.setAttribute('position', new THREE.Float32BufferAttribute(coords, 3));
+          globe.add(new THREE.Points(geometry, new THREE.PointsMaterial({
+            color: color, size: size, sizeAttenuation: true, transparent: true, opacity: 0.95
+          })));
+        };
+        addDots(positions, cool, 0.032);
+        addDots(seedPositions, amber, 0.055);
+
+        const palette = [bad, amber, cool, ok];
+        const arcs = [];
+        let nextSpawn = 0.35;
+        const spawnAttack = (time) => {
+          if (arcs.length >= 24) return;
+          globe.updateMatrixWorld();
+          const facingNodes = sampleNodes.map((node, index) => ({
+            index: index, point: toVector(node.latitude, node.longitude)
+          })).filter((candidate) => candidate.point.clone().applyMatrix4(globe.matrixWorld).z > 0.05);
+          if (facingNodes.length < 2) return;
+          const from = facingNodes[Math.floor(Math.random() * facingNodes.length)];
+          let to = facingNodes[Math.floor(Math.random() * facingNodes.length)];
+          if (to.index === from.index) return;
+          if (Math.random() < 0.5) {
+            for (let attempt = 0; attempt < 8; attempt += 1) {
+              const candidate = facingNodes[Math.floor(Math.random() * facingNodes.length)];
+              if (candidate.index !== from.index && from.point.clone().normalize().dot(candidate.point) > 0.2) {
+                to = candidate;
+                break;
+              }
+            }
+          }
+          const color = palette[Math.floor(Math.random() * palette.length)];
+          const start = from.point.clone().multiplyScalar(1.01);
+          const end = to.point.clone().multiplyScalar(1.01);
+          const middle = start.clone().add(end).normalize().multiplyScalar(1.48 + Math.random() * 0.22);
+          const curve = new THREE.QuadraticBezierCurve3(start, middle, end);
+          const lineMaterial = new THREE.LineBasicMaterial({ color: color, transparent: true, opacity: 0 });
+          const line = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(curve.getPoints(56)),
+            lineMaterial
+          );
+          line.renderOrder = 2;
+          const pulses = [0, 0.34, 0.67].map(() => {
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 3));
+            const pulse = new THREE.Line(
+              geometry,
+              new THREE.LineBasicMaterial({ color: color, transparent: true, opacity: 0 })
+            );
+            pulse.renderOrder = 3;
+            return pulse;
+          });
+          globe.add(line);
+          for (const pulse of pulses) globe.add(pulse);
+          arcs.push({
+            curve: curve, line: line, material: lineMaterial, pulses: pulses,
+            born: time, life: 3 + Math.random() * 2.5, speed: 0.3 + Math.random() * 0.35
+          });
+        };
+        globe.updateMatrixWorld();
+
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let visible = true;
+        let running = false;
+        let frameId = 0;
+        let dragY = 0;
+        let dragX = 0;
+        let dragging = false;
+        let lastX = 0;
+        let lastY = 0;
+        const clock = new THREE.Clock();
+
+        mount.addEventListener('pointerdown', (event) => {
+          dragging = true;
+          lastX = event.clientX;
+          lastY = event.clientY;
+          mount.setPointerCapture(event.pointerId);
+        });
+        mount.addEventListener('pointermove', (event) => {
+          if (!dragging) return;
+          dragY += (event.clientX - lastX) * 0.006;
+          dragX = Math.max(-0.6, Math.min(0.6, dragX + (event.clientY - lastY) * 0.004));
+          lastX = event.clientX;
+          lastY = event.clientY;
+          if (!running) renderFrame();
+        });
+        const endDrag = (event) => {
+          dragging = false;
+          if (mount.hasPointerCapture(event.pointerId)) mount.releasePointerCapture(event.pointerId);
+        };
+        mount.addEventListener('pointerup', endDrag);
+        mount.addEventListener('pointercancel', endDrag);
+
+        const renderFrame = () => {
+          const time = clock.getElapsedTime();
+          globe.rotation.y = time * 0.24 + dragY;
+          globe.rotation.x = dragX;
+          globe.updateMatrixWorld();
+          if (time >= nextSpawn) {
+            spawnAttack(time);
+            nextSpawn = time + 0.08 + Math.random() * 0.18;
+          }
+          for (let index = arcs.length - 1; index >= 0; index -= 1) {
+            const arc = arcs[index];
+            const age = (time - arc.born) / arc.life;
+            if (age >= 1) {
+              globe.remove(arc.line);
+              arc.line.geometry.dispose();
+              arc.material.dispose();
+              for (const pulse of arc.pulses) {
+                globe.remove(pulse);
+                pulse.geometry.dispose();
+                pulse.material.dispose();
+              }
+              arcs.splice(index, 1);
+              continue;
+            }
+            const envelope = Math.sin(Math.PI * Math.max(0, age));
+            const front = arc.curve.getPoint(0.5).clone().applyMatrix4(globe.matrixWorld).z > 0;
+            arc.line.visible = front;
+            arc.material.opacity = front ? 0.95 * envelope : 0;
+            for (let pulseIndex = 0; pulseIndex < arc.pulses.length; pulseIndex += 1) {
+              const pulse = arc.pulses[pulseIndex];
+              pulse.visible = front;
+              const along = (time * arc.speed + pulseIndex / arc.pulses.length) % 1;
+              const head = arc.curve.getPoint(along);
+              const tail = arc.curve.getPoint(Math.max(0, along - 0.06));
+              const attribute = pulse.geometry.attributes.position;
+              attribute.setXYZ(0, tail.x, tail.y, tail.z);
+              attribute.setXYZ(1, head.x, head.y, head.z);
+              attribute.needsUpdate = true;
+              pulse.material.opacity = front ? 0.95 * envelope : 0;
+            }
+          }
+          renderer.render(scene, camera);
+        };
+        const loop = () => {
+          if (!running) return;
+          renderFrame();
+          frameId = window.requestAnimationFrame(loop);
+        };
+        const sync = () => {
+          const next = !reduced && visible;
+          if (next && !running) {
+            running = true;
+            clock.start();
+            loop();
+          } else if (!next && running) {
+            running = false;
+            window.cancelAnimationFrame(frameId);
+            renderFrame();
+          }
+        };
+
+        const resize = () => {
+          const size = Math.max(240, Math.min(mount.clientWidth, 720));
+          renderer.setSize(size, size, false);
+          camera.aspect = 1;
+          camera.updateProjectionMatrix();
+          if (!running) renderer.render(scene, camera);
+        };
+        new ResizeObserver(resize).observe(mount);
+        new IntersectionObserver(([entry]) => {
+          visible = entry.isIntersecting;
+          sync();
+        }).observe(mount);
+        resize();
+        renderFrame();
+        sync();
+      } else {
+        const fallback = document.querySelector('.globe-fallback');
+        let tilt = 0;
+        let dragging = false;
+        let lastX = 0;
+        stage.addEventListener('pointerdown', (event) => {
+          dragging = true;
+          lastX = event.clientX;
+          fallback.style.animation = 'none';
+          stage.setPointerCapture(event.pointerId);
+        });
+        stage.addEventListener('pointermove', (event) => {
+          if (!dragging) return;
+          tilt += (event.clientX - lastX) * 0.4;
+          lastX = event.clientX;
+          fallback.style.transform = 'perspective(900px) rotateY(' + tilt + 'deg)';
+        });
+        const endDrag = (event) => {
+          dragging = false;
+          if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+        };
+        stage.addEventListener('pointerup', endDrag);
+        stage.addEventListener('pointercancel', endDrag);
+      }
+    </script>
+  </body>
+</html>
