@@ -22,7 +22,8 @@ Requires Python 3.12, [uv](https://docs.astral.sh/uv/) and Node.js 20 or newer.
     uv sync
     uv run uvicorn threadline.main:app --reload --port 8000
 
-The page at `http://127.0.0.1:8000` is served from `client/dist`, which is a build artifact:
+The landing page is served at `http://127.0.0.1:8000/` from `client/landing`; the Dashboard
+link opens the graph client at `/app/`, served from `client/dist`, which is a build artifact:
 
     cd client
     npm install

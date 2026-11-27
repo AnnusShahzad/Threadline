@@ -9,6 +9,7 @@ from pathlib import Path
 DATA_DIR_VARIABLE = "THREADLINE_DATA_DIR"
 TRANSFORMS_DIR_VARIABLE = "THREADLINE_TRANSFORMS_DIR"
 CLIENT_DIST_VARIABLE = "THREADLINE_CLIENT_DIST"
+CLIENT_LANDING_VARIABLE = "THREADLINE_CLIENT_LANDING"
 
 DATABASE_FILE_NAME = "threadline.db"
 
@@ -24,6 +25,7 @@ class Paths:
     data_dir: Path
     transforms_dir: Path
     client_dist_dir: Path
+    client_landing_dir: Path
 
     @classmethod
     def from_environment(cls) -> Paths:
@@ -31,6 +33,7 @@ class Paths:
             data_dir=Path(os.environ.get(DATA_DIR_VARIABLE, "data")),
             transforms_dir=Path(os.environ.get(TRANSFORMS_DIR_VARIABLE, "transforms")),
             client_dist_dir=Path(os.environ.get(CLIENT_DIST_VARIABLE, "client/dist")),
+            client_landing_dir=Path(os.environ.get(CLIENT_LANDING_VARIABLE, "client/landing")),
         )
 
     @property

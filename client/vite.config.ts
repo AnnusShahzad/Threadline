@@ -6,5 +6,7 @@ export default defineConfig({
     // so no CORS middleware is needed on the backend.
     proxy: { "/api": "http://127.0.0.1:8000" },
   },
+  // The landing owns /, so the built canvas and its assets live under /app/.
+  base: "/app/",
   build: { outDir: "dist" },
 });

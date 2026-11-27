@@ -31,23 +31,26 @@ def create_app(paths: Paths) -> FastAPI:
 
     app = FastAPI(title="Threadline", lifespan=lifespan)
     app.include_router(health.router)
-    _serve_client(app, paths.client_dist_dir)
+    _serve_client(app, paths.client_dist_dir, paths.client_landing_dir)
     return app
 
 
-def _serve_client(app: FastAPI, client_dist_dir: Path) -> None:
-    """Serve the built canvas, or say how to build it.
+def _serve_client(app: FastAPI, client_dist_dir: Path, client_landing_dir: Path) -> None:
+    """Serve the landing at / and the built canvas at /app/.
 
-    A missing build is an ordinary state while developing, so it becomes a readable 503
-    rather than a mount error that would stop the backend from starting at all.
+    The landing is source and always present; the canvas is a build artifact, so a missing
+    build becomes a readable 503 instead of a mount error at startup.
     """
     if (client_dist_dir / "index.html").is_file():
-        app.mount("/", StaticFiles(directory=client_dist_dir, html=True), name="client")
-        return
+        app.mount("/app", StaticFiles(directory=client_dist_dir, html=True), name="client")
+    else:
 
-    @app.get("/", response_class=PlainTextResponse, status_code=503)
-    async def client_build_missing() -> str:
-        return CLIENT_BUILD_HINT
+        @app.get("/app", response_class=PlainTextResponse, status_code=503)
+        @app.get("/app/", response_class=PlainTextResponse, status_code=503)
+        async def client_build_missing() -> str:
+            return CLIENT_BUILD_HINT
+
+    app.mount("/", StaticFiles(directory=client_landing_dir, html=True), name="landing")
 
 
 app = create_app(Paths.from_environment())

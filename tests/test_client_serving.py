@@ -1,4 +1,4 @@
-"""The backend must stay usable before the client has ever been built."""
+"""One backend serves the landing at / and the built canvas at /app/."""
 
 from __future__ import annotations
 
@@ -8,22 +8,40 @@ from threadline.config import Paths
 from threadline.main import create_app
 
 
-def test_root_explains_how_to_build_the_client(paths: Paths) -> None:
+def _with_landing(paths: Paths) -> None:
+    paths.client_landing_dir.mkdir(parents=True, exist_ok=True)
+    (paths.client_landing_dir / "index.html").write_text(
+        "<!doctype html><title>Threadline landing</title>", encoding="utf-8"
+    )
+
+
+def test_root_serves_the_landing_before_the_client_is_built(paths: Paths) -> None:
+    _with_landing(paths)
     with TestClient(create_app(paths)) as client:
         response = client.get("/")
+
+    assert response.status_code == 200
+    assert "Threadline landing" in response.text
+
+
+def test_app_route_explains_how_to_build_the_client(paths: Paths) -> None:
+    _with_landing(paths)
+    with TestClient(create_app(paths)) as client:
+        response = client.get("/app/")
 
     assert response.status_code == 503
     assert "npm run build" in response.text
 
 
-def test_root_serves_the_built_client(paths: Paths) -> None:
+def test_app_route_serves_the_built_client(paths: Paths) -> None:
+    _with_landing(paths)
     paths.client_dist_dir.mkdir(parents=True)
     (paths.client_dist_dir / "index.html").write_text(
-        "<!doctype html><title>Threadline</title>", encoding="utf-8"
+        "<!doctype html><title>Threadline canvas</title>", encoding="utf-8"
     )
 
     with TestClient(create_app(paths)) as client:
-        response = client.get("/")
+        response = client.get("/app/")
 
     assert response.status_code == 200
-    assert "Threadline" in response.text
+    assert "Threadline canvas" in response.text
