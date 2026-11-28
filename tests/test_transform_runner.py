@@ -141,7 +141,7 @@ async def test_successful_run_commits_entities_and_observations(
         )
         secret_store = MemorySecretStore()
         secret_store.set("fake.api_key", "secret-value")
-        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
         service = await _service(database, registry, secret_store, runner)
 
         run = await service.start_run(investigation.id, source.id, "domain_to_record")
@@ -172,7 +172,7 @@ async def test_timeout_leaves_the_graph_unchanged(
         )
         secret_store = MemorySecretStore()
         secret_store.set("fake.api_key", "secret-value")
-        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
         service = await _service(database, registry, secret_store, runner)
 
         run = await service.start_run(investigation.id, source.id, "domain_to_record")
@@ -201,7 +201,7 @@ async def test_malformed_output_leaves_the_graph_unchanged(
         )
         secret_store = MemorySecretStore()
         secret_store.set("fake.api_key", "secret-value")
-        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
         service = await _service(database, registry, secret_store, runner)
 
         run = await service.start_run(investigation.id, source.id, "domain_to_record")
@@ -230,7 +230,7 @@ async def test_oversized_output_is_rejected(
         )
         secret_store = MemorySecretStore()
         secret_store.set("fake.api_key", "secret-value")
-        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
         service = await _service(database, registry, secret_store, runner)
 
         run = await service.start_run(investigation.id, source.id, "domain_to_record")
@@ -257,7 +257,7 @@ async def test_secret_values_are_redacted_from_the_run_log(
         )
         secret_store = MemorySecretStore()
         secret_store.set("fake.api_key", "super-secret")
-        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
         service = await _service(database, registry, secret_store, runner)
 
         monkeypatch.setenv("FAKE_MODE", "leak")
@@ -285,7 +285,7 @@ async def test_edges_must_resolve_known_refs(
         )
         secret_store = MemorySecretStore()
         secret_store.set("fake.api_key", "secret-value")
-        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
         service = await _service(database, registry, secret_store, runner)
 
         run = await service.start_run(investigation.id, source.id, "domain_to_record")
@@ -311,7 +311,7 @@ async def test_missing_required_setting_disables_the_transform(
         source = await GraphRepository(database).add_entity(
             investigation.id, "domain", "seed.example"
         )
-        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
         service = await _service(database, registry, MemorySecretStore(), runner)
 
         with pytest.raises(ConflictError, match="fake.api_key"):
@@ -335,7 +335,7 @@ async def test_runner_rejects_an_unknown_entity_type(
 ) -> None:
     _write_plugin(tmp_path / "fake")
     registry = await _registry(tmp_path)
-    runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+    runner = TransformRunner(registry, SourceRateLimiter(0.0))
     plugin = registry.registry.find_plugin("fake")
     assert plugin is not None
     monkeypatch.setenv("FAKE_MODE", "ghost_type")

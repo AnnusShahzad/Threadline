@@ -27,7 +27,7 @@ from threadline.plugins.process import (
     terminate_process_tree,
 )
 from threadline.plugins.rate_limit import SourceRateLimiter
-from threadline.plugins.registry import PluginRecord, PluginRegistry
+from threadline.plugins.registry import PluginRecord, PluginRegistryStore
 from threadline_sdk import EdgeDraft, EntityDraft, EntitySnapshot, TransformResult
 
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -68,7 +68,7 @@ class TransformRunner:
 
     def __init__(
         self,
-        registry: PluginRegistry,
+        registry: PluginRegistryStore,
         limiter: SourceRateLimiter | None = None,
         concurrency: int = GLOBAL_CONCURRENCY,
     ) -> None:
@@ -267,12 +267,13 @@ class TransformRunner:
         return tuple(drafts)
 
     def _validate_type(self, type_id: str, request: TransformRunRequest) -> None:
-        entity_type = self._registry.find_entity_type(type_id)
+        registry = self._registry.registry
+        entity_type = registry.find_entity_type(type_id)
         if entity_type is None:
             raise TransformExecutionError(
                 "invalid_result", f"transform returned unknown entity type: {type_id}"
             )
-        transform = self._registry.require_transform(request.transform_id)
+        transform = registry.require_transform(request.transform_id)
         if transform.output_type_ids and type_id not in transform.output_type_ids:
             raise TransformExecutionError(
                 "invalid_result",
@@ -280,7 +281,7 @@ class TransformRunner:
             )
 
     def _validate_properties(self, type_id: str, properties: Mapping[str, Any]) -> None:
-        entity_type = self._registry.find_entity_type(type_id)
+        entity_type = self._registry.registry.find_entity_type(type_id)
         if entity_type is None:
             return
         specs = {spec.key: spec for spec in entity_type.property_specs}

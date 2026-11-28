@@ -171,6 +171,27 @@ class RunRepository:
         async with self._database.read():
             return await self._get(run_id)
 
+    async def observation_counts(self, run_id: str) -> tuple[int, int]:
+        """Return how many entities and edges one run observed."""
+        async with self._database.read():
+            cursor = await self._database.connection.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN entity_id IS NOT NULL THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN edge_id IS NOT NULL THEN 1 ELSE 0 END)
+                FROM transform_observations
+                WHERE run_id = ?
+                """,
+                (run_id,),
+            )
+            try:
+                row = await cursor.fetchone()
+            finally:
+                await cursor.close()
+        if row is None or row[0] is None:
+            return (0, 0)
+        return (int(row[0]), int(row[1]))
+
     async def fail_unfinished(self, error_code: str, error_message: str) -> int:
         """Fail every queued or running run, returning how many were changed."""
         clean_code = require_text(error_code, "error code")
