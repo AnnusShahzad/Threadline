@@ -36,20 +36,6 @@ class PluginRecord:
     enabled: bool
     reason: str | None
 
-    def to_dict(self) -> dict[str, object]:
-        """Return the API-facing view of this plugin."""
-        return {
-            "id": self.plugin_id,
-            "name": self.name,
-            "version": self.version,
-            "enabled": self.enabled,
-            "reason": self.reason,
-            "command": list(self.command),
-            "entities": [entity.to_dict() for entity in self.entities],
-            "transforms": [transform.to_dict() for transform in self.transforms],
-            "settings": [setting.to_dict() for setting in self.settings],
-        }
-
 
 class PluginRegistry:
     """Look up plugins, entity types, and transforms by their stable identifiers."""
@@ -74,24 +60,12 @@ class PluginRegistry:
         """Return every known entity type, built-in or plugin provided."""
         return tuple(self._entity_types.values())
 
-    @property
-    def transforms(self) -> tuple[TransformMetadata, ...]:
-        """Return every enabled transform."""
-        return tuple(self._transforms.values())
-
     def find_plugin(self, plugin_id: str) -> PluginRecord | None:
         """Return one plugin folder or None."""
         for record in self._records:
             if record.plugin_id == plugin_id:
                 return record
         return None
-
-    def require_plugin(self, plugin_id: str) -> PluginRecord:
-        """Return one plugin folder or fail with its identifier."""
-        record = self.find_plugin(plugin_id)
-        if record is None:
-            raise NotFoundError(f"plugin {plugin_id} does not exist")
-        return record
 
     def find_entity_type(self, type_id: str) -> EntityTypeMetadata | None:
         """Return one entity type or None."""
