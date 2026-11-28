@@ -32,16 +32,18 @@ MAX_RECORDS_PER_TYPE = 50
 MAX_ADDRESSES = 50
 MAX_REQUEST_SECONDS = 12
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-CRTSH_BUDGET_SECONDS = 24
+CRTSH_BUDGET_SECONDS = 28
+CRTSH_REQUEST_SECONDS = 6
 DNS_BUDGET_SECONDS = 18
-DNS_QUERY_CAP_SECONDS = 6
-DNS_ATTEMPT_SECONDS = 3
+DNS_QUERY_CAP_SECONDS = 10
+DNS_ATTEMPT_SECONDS = 4
 RDAP_BUDGET_SECONDS = 20
 DNS_INTERVAL_SECONDS = 0.25
 RDAP_INTERVAL_SECONDS = 1.0
 RETRY_SECONDS = 3.0
 MAX_RETRY_SECONDS = 10.0
 MIN_RETRY_SECONDS = 5.0
+MAX_ATTEMPTS = 3
 TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 
@@ -105,6 +107,7 @@ def _get_json(
     service: str,
     deadline: float,
     pacer: _Pacer | None = None,
+    request_seconds: float = MAX_REQUEST_SECONDS,
     max_bytes: int = MAX_RESPONSE_BYTES,
 ) -> Any:
     """Return decoded JSON, or fail with a message that names no secret.
@@ -126,13 +129,26 @@ def _get_json(
             headers={"User-Agent": USER_AGENT},
             follow_redirects=True,
         ) as client:
-            status, body, retry_after = _fetch(client, url, params, service, deadline, max_bytes)
-            if status in TRANSIENT_STATUSES:
+            status = 0
+            body = b""
+            for attempt in range(MAX_ATTEMPTS):
+                try:
+                    status, body, retry_after = _attempt(
+                        client, url, params, service, deadline, request_seconds, max_bytes
+                    )
+                except httpx.TimeoutException:
+                    status = 0
+                    retry_after = None
+                if status not in TRANSIENT_STATUSES:
+                    break
+                if attempt == MAX_ATTEMPTS - 1:
+                    break
                 delay = _retry_delay(retry_after)
                 if deadline - time.monotonic() - delay <= MIN_RETRY_SECONDS:
-                    raise PluginExecutionError(f"{service} answered with HTTP {status}")
+                    break
                 time.sleep(delay)
-                status, body, _ = _fetch(client, url, params, service, deadline, max_bytes)
+            if status == 0:
+                raise PluginExecutionError(f"{service} did not answer in time")
             if status >= 400:
                 raise PluginExecutionError(f"{service} answered with HTTP {status}")
     except httpx.HTTPError:
@@ -143,12 +159,13 @@ def _get_json(
         raise PluginExecutionError(f"{service} returned malformed JSON") from None
 
 
-def _fetch(
+def _attempt(
     client: Any,
     url: str,
     params: Mapping[str, str],
     service: str,
     deadline: float,
+    request_seconds: float,
     max_bytes: int,
 ) -> tuple[int, bytes, str | None]:
     """Return one status, body, and Retry-After header, reading through a byte cap."""
@@ -156,7 +173,8 @@ def _fetch(
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise PluginExecutionError("the source request ran out of time")
-    with client.stream("GET", url, params=dict(params), timeout=remaining) as response:
+    timeout = min(remaining, request_seconds)
+    with client.stream("GET", url, params=dict(params), timeout=timeout) as response:
         status = response.status_code
         retry_after = response.headers.get("Retry-After")
         body = bytearray()
@@ -354,6 +372,7 @@ class DomainToSubdomains(Transform):
             {"q": f"%.{domain}", "output": "json"},
             "crt.sh",
             time.monotonic() + CRTSH_BUDGET_SECONDS,
+            request_seconds=CRTSH_REQUEST_SECONDS,
         )
         if not isinstance(entries, list):
             raise PluginExecutionError("crt.sh returned an unexpected payload")

@@ -445,6 +445,12 @@ def test_oversized_source_body_is_rejected(infrastructure: ModuleType) -> None:
             return FakeResponse()
 
     with pytest.raises(PluginExecutionError, match="more than"):
-        infrastructure._fetch(
-            FakeClient(), "https://example.test", {}, "the source", time.monotonic() + 30, 1024
+        infrastructure._attempt(
+            FakeClient(),
+            "https://example.test",
+            {},
+            "the source",
+            time.monotonic() + 30,
+            30,
+            1024,
         )

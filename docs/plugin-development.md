@@ -380,7 +380,10 @@ if not api_key:
 
 Never echo a setting value into an error message, a log line, or a persisted
 property. The backend redacts known secrets from captured output, but a plugin
-that writes a key into a graph property defeats that protection.
+that writes a key into a graph property defeats that protection. A dispatcher
+that reports a failure should also redact the declared secrets from its own
+message and keep it on one line, so a captured log never carries a key or a
+stack of noise.
 
 A keyed source also deserves a slow request budget. Shodan, for example, allows
 one request per second, so its transform reports the source id `shodan` and the
@@ -400,6 +403,15 @@ Every source call needs a timeout, and every answer needs a bound. The runner
 kills a child that exceeds 30 seconds, writes more than one MiB, returns more
 than 500 entities, or returns more than 2000 edges.
 
+A transform that makes several calls in one run must share one deadline. Give
+the transform a budget below its declared timeout, then let each call take the
+time that is left, so a slow source fails inside the plugin instead of being
+killed by the runner.
+
+Read a response body through a byte cap as well. Streaming the body and
+counting the bytes keeps one oversized answer from filling memory, and the
+plugin rejects it with a short message.
+
 ## Rate limits
 
 The `source_id` on a transform groups runs against the same provider. The runner
@@ -407,6 +419,11 @@ spaces those runs apart, so two transforms that hit one service share its
 pacing. Give a transform the source id of the service it calls, not of the
 folder it lives in. A plugin that makes several calls in one run should pace
 those calls itself.
+
+A retry belongs inside that budget too. Retry an overloaded source only when
+the wait still fits in the remaining time, and honour a `Retry-After` header
+without letting it grow past the budget. A source that stays overloaded ends
+the run with a short message.
 
 ## Trust boundary
 
