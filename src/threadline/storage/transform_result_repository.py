@@ -22,6 +22,12 @@ from threadline.storage.values import require_text, utc_now
 from threadline_sdk import EdgeDraft, EntityDraft
 
 INPUT_REF = "input"
+SQLITE_CONSTRAINT_UNIQUE = "SQLITE_CONSTRAINT_UNIQUE"
+
+
+def edge_key(source_ref: str, target_ref: str, label: str) -> str:
+    """Return the stable key one persisted edge is reported under."""
+    return f"{source_ref}->{target_ref}:{label}"
 
 
 class TransformResultRepository:
@@ -61,9 +67,17 @@ class TransformResultRepository:
                     entity_ids,
                     edge_ids,
                 )
-                return TransformResultPersistence(entity_ids=refs)
+                return TransformResultPersistence(
+                    entity_ids=refs,
+                    edge_ids={
+                        edge_key(
+                            candidate.source_ref, candidate.target_ref, candidate.label
+                        ): canonical_id
+                        for candidate, canonical_id in zip(edge_candidates, edge_ids, strict=True)
+                    },
+                )
         except aiosqlite.IntegrityError as error:
-            if "transform_observations" in str(error):
+            if error.sqlite_errorname == SQLITE_CONSTRAINT_UNIQUE:
                 raise ConflictError(
                     f"transform run {run_id} already has this observation: {error}"
                 ) from error

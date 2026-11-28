@@ -248,6 +248,32 @@ async def test_atomic_persistence_rejects_cross_investigation_run(paths: Paths) 
         await connection.close()
 
 
+async def test_persisted_result_maps_edge_refs_to_canonical_ids(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Edge mapping")
+        graph = GraphRepository(connection)
+        source = await graph.add_entity(investigation.id, "domain", "input.example")
+        run = await RunRepository(connection).create_queued(
+            investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
+        )
+
+        result = await TransformResultRepository(connection).persist_transform_result(
+            investigation.id,
+            run.id,
+            source.id,
+            entities=(EntityDraft("e1", "ipv4_address", "192.0.2.4"),),
+            edges=(EdgeDraft("e1", "input", "resolves_to"),),
+        )
+
+        snapshot = await graph.load_graph_snapshot(investigation.id)
+        canonical_edge = snapshot.edges[0]
+        assert result.edge_ids == {"e1->input:resolves_to": canonical_edge.id}
+        assert set(result.edge_ids.values()) == {canonical_edge.id}
+    finally:
+        await connection.close()
+
+
 async def test_duplicate_observations_fail_loudly(paths: Paths) -> None:
     connection = await _database(paths)
     try:

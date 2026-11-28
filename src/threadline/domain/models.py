@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 from threadline_sdk import JSONValue
@@ -91,6 +91,7 @@ class TransformResultPersistence:
     """Canonical IDs resolved from plugin-local entity refs."""
 
     entity_ids: Mapping[str, str]
+    edge_ids: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
