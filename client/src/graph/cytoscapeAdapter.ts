@@ -135,7 +135,6 @@ export class GraphAdapter {
         },
       ],
       layout: { name: "grid" },
-      wheelSensitivity: 0.2,
     });
 
     this.cy.on("select unselect", () => {
@@ -199,6 +198,9 @@ export class GraphAdapter {
 
     const additions: ElementDefinition[] = [];
     const updates: { id: string; data: Record<string, string | number> }[] = [];
+    const extent = cy.extent();
+    const centre = { x: (extent.x1 + extent.x2) / 2, y: (extent.y1 + extent.y2) / 2 };
+    let addedCount = 0;
 
     for (const spec of snapshot.entities) {
       const nodeId = `${ENTITY_PREFIX}${spec.entity.id}`;
@@ -210,7 +212,18 @@ export class GraphAdapter {
       if (!cy.getElementById(nodeId).empty()) {
         updates.push({ id: nodeId, data });
       } else {
-        additions.push({ group: "nodes", data: { ...data, id: nodeId } });
+        // New nodes get a ring position so they stay visible without moving old ones.
+        const angle = (addedCount * 2.4) % (Math.PI * 2);
+        const radius = 60 + addedCount * 24;
+        additions.push({
+          group: "nodes",
+          data: { ...data, id: nodeId },
+          position: {
+            x: centre.x + Math.cos(angle) * radius,
+            y: centre.y + Math.sin(angle) * radius,
+          },
+        });
+        addedCount += 1;
       }
       this.knownEntities.set(spec.entity.id, nodeId);
     }
@@ -223,7 +236,12 @@ export class GraphAdapter {
       } else {
         additions.push({
           group: "edges",
-          data: { ...data, id: edgeId, source: `${ENTITY_PREFIX}${spec.edge.source_id}`, target: `${EDGE_PREFIX}${spec.edge.target_id}` },
+          data: {
+            ...data,
+            id: edgeId,
+            source: `${ENTITY_PREFIX}${spec.edge.source_id}`,
+            target: `${ENTITY_PREFIX}${spec.edge.target_id}`,
+          },
         });
       }
       this.knownEdges.set(spec.edge.id, edgeId);

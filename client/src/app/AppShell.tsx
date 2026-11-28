@@ -8,6 +8,7 @@ import { GraphCanvas, type ContextMenuTarget } from "../graph/GraphCanvas";
 import { EntityPalette } from "../panels/EntityPalette";
 import { Inspector } from "../panels/Inspector";
 import { InvestigationPicker } from "../panels/InvestigationPicker";
+import { PluginManager } from "../panels/PluginManager";
 import { RunStatus } from "../panels/RunStatus";
 import { SettingsDialog } from "../panels/SettingsDialog";
 import { applicableTransforms, TransformMenu } from "../panels/TransformMenu";
@@ -18,6 +19,7 @@ export function AppShell(): React.ReactElement {
   const { state, commands } = useApp();
   const adapterRef = useRef<GraphAdapter | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
   const [linkMode, setLinkMode] = useState(false);
   const [linkSourceId, setLinkSourceId] = useState<string | null>(null);
@@ -300,7 +302,12 @@ export function AppShell(): React.ReactElement {
         label: "Tools",
         items: [
           {
-            id: "tools.plugins",
+            id: "tools.manager",
+            label: "Plugin manager",
+            onSelect: () => setPluginManagerOpen(true),
+          },
+          {
+            id: "tools.refresh",
             label: "Refresh plugin registry",
             onSelect: () => void commands.refreshPlugins(),
           },
@@ -643,6 +650,13 @@ export function AppShell(): React.ReactElement {
         onPut={(id, value) => void commands.putSetting(id, value)}
         onDelete={(id) => void commands.deleteSetting(id)}
         onRefresh={() => void commands.refreshSettings()}
+      />
+
+      <PluginManager
+        open={pluginManagerOpen}
+        plugins={state.plugins}
+        onClose={() => setPluginManagerOpen(false)}
+        onRefresh={() => void commands.refreshPlugins()}
       />
     </div>
   );
