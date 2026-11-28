@@ -18,8 +18,8 @@ from typing import Any
 from threadline.domain import PluginContractError
 from threadline.plugins.process import (
     ProcessLimitError,
-    read_bounded,
-    terminate_process_tree,
+    ProcessTimeoutError,
+    capture_output,
 )
 from threadline_sdk import PropertySpec, SettingSpec
 
@@ -193,37 +193,25 @@ async def describe_plugin(
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        stdout, stderr = await asyncio.wait_for(
-            _capture(process, output_limit), timeout=describe_timeout
+        stdout, stderr = await capture_output(
+            process,
+            stdout_limit=output_limit,
+            stderr_limit=64 * 1024,
+            timeout=describe_timeout,
         )
-    except TimeoutError:
-        await terminate_process_tree(process)
+    except ProcessTimeoutError:
         raise PluginContractError(
             f"plugin describe timed out after {describe_timeout:g} seconds"
         ) from None
     except ProcessLimitError:
-        await terminate_process_tree(process)
         raise PluginContractError(
             f"plugin describe wrote more than {output_limit} bytes to stdout"
         ) from None
     if process.returncode != 0:
         raise PluginContractError(
-            f"plugin describe exited with code {process.returncode}: "
-            f"{stderr.decode(errors='replace')}"
+            f"plugin describe exited with code {process.returncode}: {stderr}"
         )
     return parse_description(stdout, manifest)
-
-
-async def _capture(process: asyncio.subprocess.Process, output_limit: int) -> tuple[bytes, bytes]:
-    stdout_task = asyncio.create_task(read_bounded(process.stdout, output_limit))
-    stderr_task = asyncio.create_task(read_bounded(process.stderr, 64 * 1024, truncate=True))
-    try:
-        stdout, stderr = await asyncio.gather(stdout_task, stderr_task)
-    except BaseException:
-        stdout_task.cancel()
-        stderr_task.cancel()
-        raise
-    return stdout, stderr
 
 
 def parse_description(payload: bytes, manifest: PluginManifest) -> PluginDescription:

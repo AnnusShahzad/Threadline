@@ -108,13 +108,12 @@ class PluginRegistry:
             raise NotFoundError(f"transform {transform_id} does not exist")
         return transform
 
-    def plugin_of_transform(self, transform_id: str) -> PluginRecord:
-        """Return the plugin that owns one transform."""
-        self.require_transform(transform_id)
+    def find_transform_record(self, transform_id: str) -> PluginRecord | None:
+        """Return the plugin that declares one transform, enabled or not."""
         for record in self._records:
             if any(item.transform_id == transform_id for item in record.transforms):
                 return record
-        raise NotFoundError(f"transform {transform_id} has no plugin")
+        return None
 
 
 class PluginRegistryStore:

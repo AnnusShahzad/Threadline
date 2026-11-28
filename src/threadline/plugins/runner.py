@@ -1,0 +1,339 @@
+"""Run one transform in an isolated child process.
+
+The child receives one entity as JSON on stdin and must answer with exactly
+one JSON object on stdout:
+
+    {"entities": [{"ref": "e1", "type_id": "domain", "value": "example.com"}],
+     "edges": [{"source_ref": "e1", "target_ref": "input", "label": "found"}]}
+
+Declared settings arrive as ``THREADLINE_SETTING_<KEY>`` environment
+variables, upper-cased. The plugin dispatcher reads them and passes the
+values to ``Transform.run(request, settings)``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from threadline.plugins.process import (
+    ProcessLimitError,
+    ProcessTimeoutError,
+    capture_output,
+    terminate_process_tree,
+)
+from threadline.plugins.rate_limit import SourceRateLimiter
+from threadline.plugins.registry import PluginRecord, PluginRegistry
+from threadline_sdk import EdgeDraft, EntityDraft, EntitySnapshot, TransformResult
+
+MAX_OUTPUT_BYTES = 1024 * 1024
+MAX_ENTITIES = 500
+MAX_EDGES = 2000
+MAX_TIMEOUT_SECONDS = 30
+GLOBAL_CONCURRENCY = 4
+SETTING_ENV_PREFIX = "THREADLINE_SETTING_"
+INPUT_REF = "input"
+ENTITY_KEYS = frozenset({"ref", "type_id", "value", "properties"})
+EDGE_KEYS = frozenset({"source_ref", "target_ref", "label", "properties"})
+
+
+class TransformExecutionError(Exception):
+    """A transform failed before it could write anything to the graph."""
+
+    def __init__(self, code: str, message: str, log: str = "") -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.log = log
+
+
+@dataclass(frozen=True)
+class TransformRunRequest:
+    """Everything one transform run needs."""
+
+    plugin: PluginRecord
+    transform_id: str
+    source_id: str
+    timeout_seconds: int
+    entity: EntitySnapshot
+    settings: Mapping[str, str]
+
+
+class TransformRunner:
+    """Start plugin processes under the shared limits and read their results."""
+
+    def __init__(
+        self,
+        registry: PluginRegistry,
+        limiter: SourceRateLimiter | None = None,
+        concurrency: int = GLOBAL_CONCURRENCY,
+    ) -> None:
+        self._registry = registry
+        self._limiter = limiter if limiter is not None else SourceRateLimiter()
+        self._semaphore = asyncio.Semaphore(concurrency)
+        self._active: set[asyncio.subprocess.Process] = set()
+
+    async def run(self, request: TransformRunRequest) -> TransformResult:
+        """Run one transform and return its validated result."""
+        await self._limiter.acquire(request.source_id)
+        async with self._semaphore:
+            return await self._execute(request)
+
+    async def shutdown(self) -> None:
+        """Kill every running child process."""
+        for process in list(self._active):
+            await terminate_process_tree(process)
+
+    async def _execute(self, request: TransformRunRequest) -> TransformResult:
+        process = await asyncio.create_subprocess_exec(
+            *request.plugin.command,
+            cwd=request.plugin.directory,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=build_environment(request.settings),
+        )
+        self._active.add(process)
+        try:
+            await self._send_entity(process, request.entity)
+            stdout, stderr = await self._capture(process, request)
+        finally:
+            self._active.discard(process)
+
+        diagnostic = redact(stderr, request.settings.values())
+        if process.returncode != 0:
+            raise TransformExecutionError(
+                "plugin_failed",
+                f"plugin exited with code {process.returncode}",
+                diagnostic,
+            )
+        return self._parse_result(stdout, request)
+
+    async def _send_entity(
+        self,
+        process: asyncio.subprocess.Process,
+        entity: EntitySnapshot,
+    ) -> None:
+        payload = json.dumps(
+            {
+                "entity": {
+                    "ref": entity.ref,
+                    "type_id": entity.type_id,
+                    "value": entity.value,
+                    "properties": dict(entity.properties),
+                }
+            },
+            allow_nan=False,
+        )
+        if process.stdin is None:
+            return
+        try:
+            process.stdin.write(payload.encode("utf-8"))
+            await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            # The plugin may exit before reading its input; the exit code reports it.
+            return
+        finally:
+            process.stdin.close()
+
+    async def _capture(
+        self,
+        process: asyncio.subprocess.Process,
+        request: TransformRunRequest,
+    ) -> tuple[bytes, str]:
+        timeout = min(request.timeout_seconds, MAX_TIMEOUT_SECONDS)
+        try:
+            return await capture_output(
+                process,
+                stdout_limit=MAX_OUTPUT_BYTES,
+                stderr_limit=64 * 1024,
+                timeout=timeout,
+            )
+        except ProcessTimeoutError:
+            raise TransformExecutionError(
+                "timeout", f"transform timed out after {timeout} seconds"
+            ) from None
+        except ProcessLimitError:
+            raise TransformExecutionError(
+                "output_limit", f"transform wrote more than {MAX_OUTPUT_BYTES} bytes to stdout"
+            ) from None
+
+    def _parse_result(self, stdout: bytes, request: TransformRunRequest) -> TransformResult:
+        try:
+            document = json.loads(stdout.decode("utf-8"), parse_constant=_reject_constant)
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+            raise TransformExecutionError(
+                "invalid_result", f"transform output is not valid JSON: {error}"
+            ) from None
+        if not isinstance(document, dict):
+            raise TransformExecutionError(
+                "invalid_result", "transform output must be a JSON object"
+            )
+        unknown = set(document) - {"entities", "edges"}
+        if unknown:
+            raise TransformExecutionError(
+                "invalid_result", f"transform output has unknown keys: {sorted(unknown)}"
+            )
+        entities = self._parse_entities(document.get("entities", []), request)
+        edges = self._parse_edges(document.get("edges", []), entities, request)
+        return TransformResult(entities=entities, edges=edges)
+
+    def _parse_entities(
+        self,
+        raw: Any,
+        request: TransformRunRequest,
+    ) -> tuple[EntityDraft, ...]:
+        if not isinstance(raw, list):
+            raise TransformExecutionError("invalid_result", "entities must be a JSON array")
+        if len(raw) > MAX_ENTITIES:
+            raise TransformExecutionError(
+                "limit_exceeded", f"transform returned more than {MAX_ENTITIES} entities"
+            )
+        drafts: list[EntityDraft] = []
+        refs: set[str] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                raise TransformExecutionError("invalid_result", "every entity must be an object")
+            unknown = set(item) - ENTITY_KEYS
+            if unknown:
+                raise TransformExecutionError(
+                    "invalid_result", f"entity has unknown keys: {sorted(unknown)}"
+                )
+            ref = _require_text(item.get("ref"), "entity ref")
+            if ref == INPUT_REF:
+                raise TransformExecutionError("invalid_result", "entity ref 'input' is reserved")
+            if ref in refs:
+                raise TransformExecutionError("invalid_result", f"duplicate entity ref: {ref}")
+            refs.add(ref)
+            type_id = _require_text(item.get("type_id"), f"entity {ref} type_id")
+            value = _require_text(item.get("value"), f"entity {ref} value")
+            properties = item.get("properties", {})
+            if not isinstance(properties, dict):
+                raise TransformExecutionError(
+                    "invalid_result", f"entity {ref} properties must be a JSON object"
+                )
+            self._validate_type(type_id, request)
+            self._validate_properties(type_id, properties)
+            drafts.append(EntityDraft(ref=ref, type_id=type_id, value=value, properties=properties))
+        return tuple(drafts)
+
+    def _parse_edges(
+        self,
+        raw: Any,
+        entities: tuple[EntityDraft, ...],
+        request: TransformRunRequest,
+    ) -> tuple[EdgeDraft, ...]:
+        if not isinstance(raw, list):
+            raise TransformExecutionError("invalid_result", "edges must be a JSON array")
+        if len(raw) > MAX_EDGES:
+            raise TransformExecutionError(
+                "limit_exceeded", f"transform returned more than {MAX_EDGES} edges"
+            )
+        refs = {draft.ref for draft in entities} | {INPUT_REF}
+        drafts: list[EdgeDraft] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise TransformExecutionError("invalid_result", "every edge must be an object")
+            unknown = set(item) - EDGE_KEYS
+            if unknown:
+                raise TransformExecutionError(
+                    "invalid_result", f"edge has unknown keys: {sorted(unknown)}"
+                )
+            source_ref = _require_text(item.get("source_ref"), "edge source_ref")
+            target_ref = _require_text(item.get("target_ref"), "edge target_ref")
+            label = _require_text(item.get("label"), "edge label")
+            properties = item.get("properties", {})
+            if not isinstance(properties, dict):
+                raise TransformExecutionError(
+                    "invalid_result", "edge properties must be a JSON object"
+                )
+            for ref in (source_ref, target_ref):
+                if ref not in refs:
+                    raise TransformExecutionError(
+                        "invalid_result", f"edge references unknown entity ref: {ref}"
+                    )
+            drafts.append(
+                EdgeDraft(
+                    source_ref=source_ref,
+                    target_ref=target_ref,
+                    label=label,
+                    properties=properties,
+                )
+            )
+        return tuple(drafts)
+
+    def _validate_type(self, type_id: str, request: TransformRunRequest) -> None:
+        entity_type = self._registry.find_entity_type(type_id)
+        if entity_type is None:
+            raise TransformExecutionError(
+                "invalid_result", f"transform returned unknown entity type: {type_id}"
+            )
+        transform = self._registry.require_transform(request.transform_id)
+        if transform.output_type_ids and type_id not in transform.output_type_ids:
+            raise TransformExecutionError(
+                "invalid_result",
+                f"transform returned entity type {type_id} that it does not declare",
+            )
+
+    def _validate_properties(self, type_id: str, properties: Mapping[str, Any]) -> None:
+        entity_type = self._registry.find_entity_type(type_id)
+        if entity_type is None:
+            return
+        specs = {spec.key: spec for spec in entity_type.property_specs}
+        if not specs:
+            return
+        for key, value in properties.items():
+            spec = specs.get(key)
+            if spec is None:
+                raise TransformExecutionError(
+                    "invalid_result", f"entity type {type_id} has no property {key}"
+                )
+            if not _matches_data_type(value, spec.data_type):
+                raise TransformExecutionError(
+                    "invalid_result",
+                    f"property {key} of entity type {type_id} must be a {spec.data_type}",
+                )
+
+
+def build_environment(settings: Mapping[str, str]) -> dict[str, str]:
+    """Return the child environment with only the declared settings added."""
+    environment = {
+        key: value for key, value in os.environ.items() if not key.startswith(SETTING_ENV_PREFIX)
+    }
+    for key, value in settings.items():
+        environment[f"{SETTING_ENV_PREFIX}{key.upper()}"] = value
+    return environment
+
+
+def redact(text: str, secrets: Iterable[str]) -> str:
+    """Remove secret values from text that will be stored in a run log."""
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    return text
+
+
+def _matches_data_type(value: Any, data_type: str) -> bool:
+    if data_type == "string":
+        return isinstance(value, str)
+    if data_type == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if data_type == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if data_type == "boolean":
+        return isinstance(value, bool)
+    return False
+
+
+def _require_text(value: Any, name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise TransformExecutionError("invalid_result", f"{name} must be a non-empty string")
+    return value.strip()
+
+
+def _reject_constant(value: str) -> None:
+    raise ValueError(f"non-finite JSON constant {value}")

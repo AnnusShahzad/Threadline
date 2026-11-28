@@ -1,0 +1,353 @@
+"""A failed transform must never touch the graph, and never leak a secret."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from threadline.config import Paths
+from threadline.domain import ConflictError, RunStatus, TransformRun
+from threadline.plugins.discovery import discover_plugins
+from threadline.plugins.rate_limit import SourceRateLimiter
+from threadline.plugins.registry import PluginRegistryStore, build_registry
+from threadline.plugins.runner import (
+    TransformExecutionError,
+    TransformRunner,
+    TransformRunRequest,
+)
+from threadline.services.transform_service import TransformService
+from threadline.storage.database import Database, open_database
+from threadline.storage.graph_repository import GraphRepository
+from threadline.storage.investigation_repository import InvestigationRepository
+from threadline.storage.run_repository import RunRepository
+from threadline.storage.secret_store import MemorySecretStore
+from threadline_sdk import EntitySnapshot
+
+PLUGIN_SOURCE = """
+import json
+import os
+import sys
+import time
+
+if "--describe" in sys.argv:
+    print(json.dumps({
+        "plugin_id": "fake",
+        "version": "1.0.0",
+        "entities": [],
+        "transforms": [{
+            "transform_id": "domain_to_record",
+            "label": "Domain to Record",
+            "source_id": "fake_source",
+            "input_type_ids": ["domain"],
+            "output_type_ids": ["domain"],
+            "timeout_seconds": 5,
+            "settings": ["api_key"],
+        }],
+        "settings": [{"key": "api_key", "label": "API Key", "required": True, "secret": True}],
+    }))
+    raise SystemExit(0)
+
+request = json.load(sys.stdin)
+entity = request["entity"]
+mode = os.environ.get("FAKE_MODE", "ok")
+
+if mode == "timeout":
+    time.sleep(30)
+elif mode == "malformed":
+    print("not json at all")
+elif mode == "oversized":
+    sys.stdout.write("x" * (2 * 1024 * 1024))
+elif mode == "leak":
+    sys.stderr.write("failed with key " + os.environ.get("THREADLINE_SETTING_API_KEY", ""))
+    raise SystemExit(1)
+elif mode == "bad_ref":
+    print(json.dumps({
+        "entities": [{"ref": "e1", "type_id": "domain", "value": "out.example"}],
+        "edges": [{"source_ref": "e1", "target_ref": "ghost", "label": "link"}],
+    }))
+elif mode == "ghost_type":
+    print(json.dumps({
+        "entities": [{"ref": "e1", "type_id": "ghost_type", "value": "out.example"}],
+        "edges": [],
+    }))
+else:
+    print(json.dumps({
+        "entities": [{
+            "ref": "e1",
+            "type_id": "domain",
+            "value": "result.example",
+            "properties": {"observed": "yes"},
+        }],
+        "edges": [{"source_ref": "e1", "target_ref": "input", "label": "found"}],
+    }))
+"""
+
+MANIFEST = {
+    "id": "fake",
+    "name": "Fake Plugin",
+    "version": "1.0.0",
+    "command": ["{python}", "plugin.py"],
+}
+
+
+def _write_plugin(folder: Path, *, timeout_seconds: int = 5) -> None:
+    folder.mkdir(parents=True)
+    (folder / "plugin.json").write_text(json.dumps(MANIFEST), encoding="utf-8")
+    source = PLUGIN_SOURCE.replace('"timeout_seconds": 5', f'"timeout_seconds": {timeout_seconds}')
+    (folder / "plugin.py").write_text(source, encoding="utf-8")
+
+
+async def _registry(plugins_dir: Path) -> PluginRegistryStore:
+    return PluginRegistryStore(build_registry(await discover_plugins(plugins_dir)))
+
+
+async def _database(paths: Paths) -> Database:
+    paths.ensure_directories()
+    return await open_database(paths.database_file)
+
+
+async def _service(
+    database: Database,
+    registry: PluginRegistryStore,
+    secret_store: MemorySecretStore,
+    runner: TransformRunner,
+) -> TransformService:
+    return TransformService(database, registry, secret_store, runner)
+
+
+async def _wait_for_run(runs: RunRepository, run_id: str) -> TransformRun:
+    for _ in range(200):
+        run = await runs.get(run_id)
+        if run.status in {RunStatus.SUCCEEDED, RunStatus.FAILED}:
+            return run
+        await asyncio.sleep(0.05)
+    raise AssertionError("transform run did not finish")
+
+
+async def test_successful_run_commits_entities_and_observations(
+    paths: Paths, tmp_path: Path
+) -> None:
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Runner test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.SUCCEEDED
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {
+            "seed.example",
+            "result.example",
+        }
+        assert len(snapshot.observations) == 2
+    finally:
+        await database.close()
+
+
+async def test_timeout_leaves_the_graph_unchanged(
+    paths: Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("FAKE_MODE", "timeout")
+    _write_plugin(tmp_path / "fake", timeout_seconds=1)
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Timeout test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.FAILED
+        assert finished.error_code == "timeout"
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {"seed.example"}
+        assert snapshot.observations == ()
+    finally:
+        await database.close()
+
+
+async def test_malformed_output_leaves_the_graph_unchanged(
+    paths: Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("FAKE_MODE", "malformed")
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Malformed test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.FAILED
+        assert finished.error_code == "invalid_result"
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {"seed.example"}
+        assert snapshot.observations == ()
+    finally:
+        await database.close()
+
+
+async def test_oversized_output_is_rejected(
+    paths: Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("FAKE_MODE", "oversized")
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Oversized test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.FAILED
+        assert finished.error_code == "output_limit"
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {"seed.example"}
+    finally:
+        await database.close()
+
+
+async def test_secret_values_are_redacted_from_the_run_log(
+    paths: Paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Redaction test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "super-secret")
+        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+
+        monkeypatch.setenv("FAKE_MODE", "leak")
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.FAILED
+        assert "super-secret" not in finished.log
+        assert "[redacted]" in finished.log
+    finally:
+        await database.close()
+
+
+async def test_edges_must_resolve_known_refs(
+    paths: Paths, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("FAKE_MODE", "bad_ref")
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Ref test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.FAILED
+        assert finished.error_code == "invalid_result"
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {"seed.example"}
+    finally:
+        await database.close()
+
+
+async def test_missing_required_setting_disables_the_transform(
+    paths: Paths, tmp_path: Path
+) -> None:
+
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Setting test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, MemorySecretStore(), runner)
+
+        with pytest.raises(ConflictError, match="fake.api_key"):
+            await service.start_run(investigation.id, source.id, "domain_to_record")
+    finally:
+        await database.close()
+
+
+async def test_source_rate_limiter_spaces_runs_of_one_source() -> None:
+    limiter = SourceRateLimiter(0.2)
+
+    started = time.monotonic()
+    await limiter.acquire("source_a")
+    await limiter.acquire("source_a")
+
+    assert time.monotonic() - started >= 0.2
+
+
+async def test_runner_rejects_an_unknown_entity_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    runner = TransformRunner(registry.registry, SourceRateLimiter(0.0))
+    plugin = registry.registry.find_plugin("fake")
+    assert plugin is not None
+    monkeypatch.setenv("FAKE_MODE", "ghost_type")
+
+    with pytest.raises(TransformExecutionError, match="unknown entity type"):
+        await runner.run(
+            TransformRunRequest(
+                plugin=plugin,
+                transform_id="domain_to_record",
+                source_id="fake_source",
+                timeout_seconds=5,
+                entity=EntitySnapshot(ref="input", type_id="domain", value="seed.example"),
+                settings={},
+            )
+        )

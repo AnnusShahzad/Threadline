@@ -171,6 +171,24 @@ class RunRepository:
         async with self._database.read():
             return await self._get(run_id)
 
+    async def fail_unfinished(self, error_code: str, error_message: str) -> int:
+        """Fail every queued or running run, returning how many were changed."""
+        clean_code = require_text(error_code, "error code")
+        clean_message = require_text(error_message, "error message")
+        async with self._database.transaction():
+            cursor = await self._database.connection.execute(
+                """
+                UPDATE transform_runs
+                SET status = ?, error_code = ?, error_message = ?, completed_at = ?
+                WHERE status IN ('queued', 'running')
+                """,
+                (RunStatus.FAILED.value, clean_code, clean_message, utc_now()),
+            )
+            try:
+                return cursor.rowcount
+            finally:
+                await cursor.close()
+
     async def _get(self, run_id: str) -> TransformRun:
         cursor = await self._database.connection.execute(
             """

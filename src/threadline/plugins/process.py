@@ -16,6 +16,61 @@ class ProcessLimitError(RuntimeError):
     """A child process wrote more output than the caller allows."""
 
 
+class ProcessTimeoutError(RuntimeError):
+    """A child process did not finish before its deadline."""
+
+
+async def capture_output(
+    process: asyncio.subprocess.Process,
+    *,
+    stdout_limit: int,
+    stderr_limit: int,
+    timeout: float,
+) -> tuple[bytes, str]:
+    """Read bounded stdout and stderr, killing the child when it overruns.
+
+    The reads are shielded from the deadline so a killed child can still drain
+    its pipes; no transport is left behind when the child exits.
+    """
+    stdout_task = asyncio.create_task(read_bounded(process.stdout, stdout_limit))
+    stderr_task = asyncio.create_task(read_bounded(process.stderr, stderr_limit, truncate=True))
+    gathered = asyncio.gather(stdout_task, stderr_task)
+    try:
+        stdout, stderr = await asyncio.wait_for(asyncio.shield(gathered), timeout=timeout)
+    except TimeoutError:
+        await terminate_process_tree(process)
+        await _settle(gathered)
+        raise ProcessTimeoutError(
+            f"child process did not finish within {timeout} seconds"
+        ) from None
+    except ProcessLimitError:
+        await terminate_process_tree(process)
+        await _drain(process)
+        stderr_task.cancel()
+        await _settle(gathered)
+        raise
+    await process.wait()
+    return stdout, stderr.decode("utf-8", errors="replace")
+
+
+async def _drain(process: asyncio.subprocess.Process) -> None:
+    """Read the rest of the child output so no pipe outlives the event loop."""
+    for stream in (process.stdout, process.stderr):
+        if stream is None:
+            continue
+        try:
+            await asyncio.wait_for(read_bounded(stream, 64 * 1024, truncate=True), timeout=1)
+        except (TimeoutError, asyncio.LimitOverrunError, ValueError):
+            continue
+
+
+async def _settle(gathered: asyncio.Future[tuple[bytes, bytes]]) -> None:
+    try:
+        await gathered
+    except ProcessLimitError:
+        return
+
+
 async def read_bounded(
     stream: asyncio.StreamReader | None,
     limit: int,
