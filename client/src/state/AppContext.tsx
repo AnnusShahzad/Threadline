@@ -23,6 +23,7 @@ export type AppCommands = {
   refreshHealth(): Promise<void>;
   setLayout(layout: LayoutName): void;
   togglePanel(panel: PanelName): void;
+  select(entityIds: string[], edgeIds: string[]): void;
   clearLogs(): void;
   log(entry: Omit<LogEntry, "id" | "at">): void;
 };
@@ -65,13 +66,17 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
     dispatch({ kind: "panel/toggle", panel });
   }, []);
 
+  const select = useCallback((entityIds: string[], edgeIds: string[]) => {
+    dispatch({ kind: "selection/set", entityIds, edgeIds });
+  }, []);
+
   const clearLogs = useCallback(() => {
     dispatch({ kind: "log/clear" });
   }, []);
 
   const commands = useMemo<AppCommands>(
-    () => ({ refreshHealth, setLayout, togglePanel, clearLogs, log }),
-    [clearLogs, log, refreshHealth, setLayout, togglePanel],
+    () => ({ refreshHealth, setLayout, togglePanel, select, clearLogs, log }),
+    [clearLogs, log, refreshHealth, select, setLayout, togglePanel],
   );
 
   useEffect(() => {

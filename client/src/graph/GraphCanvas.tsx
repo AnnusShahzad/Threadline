@@ -1,0 +1,116 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useApp } from "../state/AppContext";
+import { GraphAdapter } from "./cytoscapeAdapter";
+import { colourForCategory, iconDataUrl } from "./icons";
+
+export type ContextMenuTarget = {
+  entityId: string;
+  clientX: number;
+  clientY: number;
+};
+
+export type GraphCanvasProps = {
+  adapterRef: React.RefObject<GraphAdapter | null>;
+  onContextMenu(target: ContextMenuTarget): void;
+};
+
+/**
+ * Owns the Cytoscape adapter and hands it snapshots; React keeps no graph instance.
+ */
+export function GraphCanvas({ adapterRef, onContextMenu }: GraphCanvasProps): React.ReactElement {
+  const { state, commands } = useApp();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [ready, setReady] = useState(false);
+
+  const typeById = useMemo(() => {
+    return new Map(state.entityTypes.map((type) => [type.type_id, type]));
+  }, [state.entityTypes]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (container === null) {
+      return;
+    }
+    const adapter = new GraphAdapter({
+      onSelectionChange: (selection) => {
+        commands.select(selection.entityIds, selection.edgeIds);
+      },
+      onContextMenu: (target) => {
+        onContextMenu(target);
+      },
+    });
+    adapter.mount(container);
+    adapterRef.current = adapter;
+    setReady(true);
+    return () => {
+      adapter.destroy();
+      adapterRef.current = null;
+      setReady(false);
+    };
+  }, [adapterRef, commands, onContextMenu]);
+
+  const snapshot = useMemo(() => {
+    const text = state.filter.text.trim().toLowerCase();
+    const matchingIds = new Set(
+      state.graph.entities
+        .filter((entity) => {
+          if (state.filter.typeId !== null && entity.type !== state.filter.typeId) {
+            return false;
+          }
+          if (text === "") {
+            return true;
+          }
+          return entity.value.toLowerCase().includes(text) || entity.type.toLowerCase().includes(text);
+        })
+        .map((entity) => entity.id),
+    );
+    const filtering = state.filter.typeId !== null || text !== "";
+    const highlighted = new Set(state.highlightedEntityIds);
+    const entities = state.graph.entities.map((entity) => {
+      const type = typeById.get(entity.type);
+      return {
+        entity,
+        iconUrl: iconDataUrl(entity.type, type?.icon),
+        colour: colourForCategory(type?.category ?? ""),
+        dimmed: filtering && !matchingIds.has(entity.id),
+        highlighted: highlighted.has(entity.id),
+      };
+    });
+    const edges = state.graph.edges.map((edge) => ({
+      edge,
+      manual: edge.transform === null,
+      dimmed: filtering && !(matchingIds.has(edge.source_id) && matchingIds.has(edge.target_id)),
+    }));
+    return { entities, edges };
+  }, [state.filter, state.graph, state.highlightedEntityIds, typeById]);
+
+  useEffect(() => {
+    if (!ready) {
+      return;
+    }
+    adapterRef.current?.apply(snapshot);
+  }, [adapterRef, ready, snapshot]);
+
+  useEffect(() => {
+    if (!ready) {
+      return;
+    }
+    adapterRef.current?.setSelection(state.selection);
+  }, [adapterRef, ready, state.selection]);
+
+  useEffect(() => {
+    if (!ready) {
+      return;
+    }
+    adapterRef.current?.applyLayout(state.layout);
+  }, [adapterRef, ready, state.layout]);
+
+  return (
+    <div className="graph-canvas">
+      <div className="graph-canvas__surface" ref={containerRef} data-testid="graph-surface" />
+      {state.graph.entities.length === 0 ? (
+        <p className="graph-canvas__empty">No entities in this investigation yet.</p>
+      ) : null}
+    </div>
+  );
+}

@@ -1,0 +1,351 @@
+import cytoscape, { type Core, type ElementDefinition, type NodeSingular } from "cytoscape";
+import type { Edge, Entity } from "../api/types";
+import type { LayoutName } from "../state/appState";
+
+export type NodeSpec = {
+  entity: Entity;
+  iconUrl: string;
+  colour: string;
+  dimmed: boolean;
+  highlighted: boolean;
+};
+
+export type EdgeSpec = {
+  edge: Edge;
+  manual: boolean;
+  dimmed: boolean;
+};
+
+export type GraphSnapshotInput = {
+  entities: NodeSpec[];
+  edges: EdgeSpec[];
+};
+
+export type GraphSelection = {
+  entityIds: string[];
+  edgeIds: string[];
+};
+
+export type GraphCallbacks = {
+  onSelectionChange(selection: GraphSelection): void;
+  onContextMenu(target: { entityId: string; clientX: number; clientY: number }): void;
+};
+
+const ENTITY_PREFIX = "entity:";
+const EDGE_PREFIX = "edge:";
+
+/**
+ * Owns the Cytoscape instance and every mutation of it.
+ *
+ * React never holds the instance; it hands over snapshots and commands.
+ */
+export class GraphAdapter {
+  private cy: Core | null = null;
+  private readonly callbacks: GraphCallbacks;
+  private knownEntities = new Map<string, string>();
+  private knownEdges = new Map<string, string>();
+  private suppressSelectionEvent = false;
+
+  constructor(callbacks: GraphCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  mount(container: HTMLElement): void {
+    this.cy = cytoscape({
+      container,
+      elements: [],
+      style: [
+        {
+          selector: "node",
+          style: {
+            width: 34,
+            height: 34,
+            "background-color": "transparent",
+            "background-image": "data(icon)",
+            "background-fit": "contain",
+            "background-width": "100%",
+            "background-height": "100%",
+            label: "data(label)",
+            color: "#cbd5e1",
+            "font-size": 10,
+            "text-valign": "bottom",
+            "text-halign": "center",
+            "text-margin-y": 9,
+            "text-wrap": "wrap",
+            "text-max-width": "120px",
+            "text-background-color": "#0b1220",
+            "text-background-opacity": 0.92,
+            "text-background-padding": "2px",
+            "text-background-shape": "roundrectangle",
+            "border-width": 2,
+            "border-color": "data(colour)",
+            "border-opacity": 0.35,
+            "background-opacity": 0,
+          },
+        },
+        {
+          selector: "node:selected",
+          style: {
+            "border-opacity": 1,
+            "border-width": 3,
+            color: "#f8fafc",
+            "text-background-opacity": 1,
+          },
+        },
+        {
+          selector: "node.dimmed",
+          style: { opacity: 0.22 },
+        },
+        {
+          selector: "node.highlighted",
+          style: {
+            "border-opacity": 1,
+            "border-width": 3,
+            "background-opacity": 0.35,
+          },
+        },
+        {
+          selector: "edge",
+          style: {
+            width: 1.5,
+            "curve-style": "bezier",
+            "line-color": "#64748b",
+            "target-arrow-color": "#64748b",
+            "target-arrow-shape": "triangle",
+            label: "data(label)",
+            color: "#94a3b8",
+            "font-size": 9,
+            "text-rotation": "autorotate",
+            "text-background-color": "#0b1220",
+            "text-background-opacity": 0.85,
+            "text-background-padding": "1px",
+          },
+        },
+        {
+          selector: "edge.manual",
+          style: {
+            "line-style": "dashed",
+            "line-color": "#f59e0b",
+            "target-arrow-color": "#f59e0b",
+          },
+        },
+        {
+          selector: "edge.dimmed",
+          style: { opacity: 0.12 },
+        },
+      ],
+      layout: { name: "grid" },
+      wheelSensitivity: 0.2,
+    });
+
+    this.cy.on("select unselect", () => {
+      if (this.suppressSelectionEvent) {
+        return;
+      }
+      this.emitSelection();
+    });
+
+    this.cy.on("contextmenu", (event) => {
+      const target = event.target;
+      if (target === undefined || !(target as NodeSingular).isNode()) {
+        return;
+      }
+      const node = target as NodeSingular;
+      const entityId = node.id().replace(ENTITY_PREFIX, "");
+      const rendered = node.renderedPosition();
+      const container = this.cy?.container();
+      const bounds = container?.getBoundingClientRect();
+      event.preventDefault();
+      node.select();
+      this.callbacks.onContextMenu({
+        entityId,
+        clientX: (bounds?.left ?? 0) + rendered.x,
+        clientY: (bounds?.top ?? 0) + rendered.y,
+      });
+    });
+  }
+
+  /** Apply a snapshot with incremental add, update, and remove operations. */
+  apply(snapshot: GraphSnapshotInput): void {
+    const cy = this.cy;
+    if (cy === null) {
+      return;
+    }
+
+    const nextEntities = new Map(snapshot.entities.map((spec) => [spec.entity.id, spec]));
+    const nextEdges = new Map(snapshot.edges.map((spec) => [spec.edge.id, spec]));
+
+    const removedNodes: string[] = [];
+    for (const [entityId, nodeId] of this.knownEntities) {
+      if (!nextEntities.has(entityId)) {
+        removedNodes.push(nodeId);
+      }
+    }
+    const removedEdges: string[] = [];
+    for (const [edgeId, edgeNodeId] of this.knownEdges) {
+      if (!nextEdges.has(edgeId)) {
+        removedEdges.push(edgeNodeId);
+      }
+    }
+
+    for (const nodeId of removedEdges) {
+      cy.getElementById(nodeId).remove();
+    }
+    for (const nodeId of removedNodes) {
+      cy.getElementById(nodeId).remove();
+    }
+    this.knownEntities = new Map();
+    this.knownEdges = new Map();
+
+    const additions: ElementDefinition[] = [];
+    const updates: { id: string; data: Record<string, string | number> }[] = [];
+
+    for (const spec of snapshot.entities) {
+      const nodeId = `${ENTITY_PREFIX}${spec.entity.id}`;
+      const data = {
+        label: spec.entity.value,
+        icon: spec.iconUrl,
+        colour: spec.colour,
+      };
+      if (!cy.getElementById(nodeId).empty()) {
+        updates.push({ id: nodeId, data });
+      } else {
+        additions.push({ group: "nodes", data: { ...data, id: nodeId } });
+      }
+      this.knownEntities.set(spec.entity.id, nodeId);
+    }
+
+    for (const spec of snapshot.edges) {
+      const edgeId = `${EDGE_PREFIX}${spec.edge.id}`;
+      const data = { label: spec.edge.label };
+      if (!cy.getElementById(edgeId).empty()) {
+        updates.push({ id: edgeId, data });
+      } else {
+        additions.push({
+          group: "edges",
+          data: { ...data, id: edgeId, source: `${ENTITY_PREFIX}${spec.edge.source_id}`, target: `${EDGE_PREFIX}${spec.edge.target_id}` },
+        });
+      }
+      this.knownEdges.set(spec.edge.id, edgeId);
+    }
+
+    if (additions.length > 0) {
+      cy.add(additions);
+    }
+    for (const update of updates) {
+      cy.getElementById(update.id).data(update.data);
+    }
+
+    this.applyClasses(snapshot);
+  }
+
+  private applyClasses(snapshot: GraphSnapshotInput): void {
+    const cy = this.cy;
+    if (cy === null) {
+      return;
+    }
+    for (const spec of snapshot.entities) {
+      const node = cy.getElementById(`${ENTITY_PREFIX}${spec.entity.id}`);
+      node.toggleClass("dimmed", spec.dimmed);
+      node.toggleClass("highlighted", spec.highlighted);
+    }
+    for (const spec of snapshot.edges) {
+      const edge = cy.getElementById(`${EDGE_PREFIX}${spec.edge.id}`);
+      edge.toggleClass("manual", spec.manual);
+      edge.toggleClass("dimmed", spec.dimmed);
+    }
+  }
+
+  setSelection(selection: GraphSelection): void {
+    const cy = this.cy;
+    if (cy === null) {
+      return;
+    }
+    const wanted = new Set(selection.entityIds.map((id) => `${ENTITY_PREFIX}${id}`));
+    this.suppressSelectionEvent = true;
+    cy.nodes().forEach((node) => {
+      if (wanted.has(node.id())) {
+        node.select();
+      } else {
+        node.unselect();
+      }
+    });
+    this.suppressSelectionEvent = false;
+  }
+
+  zoomIn(): void {
+    this.cy?.zoom({ level: Math.min(4, (this.cy?.zoom() ?? 1) * 1.2), renderedPosition: this.centre() });
+  }
+
+  zoomOut(): void {
+    this.cy?.zoom({ level: Math.max(0.05, (this.cy?.zoom() ?? 1) / 1.2), renderedPosition: this.centre() });
+  }
+
+  fit(): void {
+    this.cy?.fit(undefined, 60);
+  }
+
+  reset(): void {
+    this.cy?.reset();
+  }
+
+  applyLayout(layout: LayoutName): void {
+    const cy = this.cy;
+    if (cy === null) {
+      return;
+    }
+    if (layout === "grid") {
+      cy.layout({ name: "grid", animate: false, padding: 60 }).run();
+      return;
+    }
+    if (layout === "concentric") {
+      cy.layout({
+        name: "concentric",
+        animate: false,
+        padding: 60,
+        concentric: (node: NodeSingular) => node.degree(),
+        levelWidth: () => 1,
+      }).run();
+      return;
+    }
+    cy.layout({
+      name: "breadthfirst",
+      animate: false,
+      padding: 60,
+      directed: false,
+      spacingFactor: 1.2,
+    }).run();
+  }
+
+  private centre(): { x: number; y: number } {
+    const cy = this.cy;
+    if (cy === null) {
+      return { x: 0, y: 0 };
+    }
+    const extent = cy.extent();
+    return { x: (extent.x1 + extent.x2) / 2, y: (extent.y1 + extent.y2) / 2 };
+  }
+
+  private emitSelection(): void {
+    const cy = this.cy;
+    if (cy === null) {
+      return;
+    }
+    const entityIds: string[] = [];
+    const edgeIds: string[] = [];
+    cy.nodes(":selected").forEach((node) => {
+      entityIds.push(node.id().replace(ENTITY_PREFIX, ""));
+    });
+    cy.edges(":selected").forEach((edge) => {
+      edgeIds.push(edge.id().replace(EDGE_PREFIX, ""));
+    });
+    this.callbacks.onSelectionChange({ entityIds, edgeIds });
+  }
+
+  destroy(): void {
+    this.cy?.destroy();
+    this.cy = null;
+    this.knownEntities.clear();
+    this.knownEdges.clear();
+  }
+}
