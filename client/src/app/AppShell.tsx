@@ -51,6 +51,15 @@ export function AppShell(): React.ReactElement {
     [],
   );
 
+  /** Opens the same context menu from the keyboard, anchored to the selected node. */
+  const openContextMenuFor = useCallback((entityId: string) => {
+    const position = adapterRef.current?.nodePosition(entityId);
+    if (position === undefined || position === null) {
+      return;
+    }
+    setContextMenu({ entityId, ...position });
+  }, []);
+
   const startLink = useCallback(() => {
     setLinkMode(true);
     setLinkSourceId(null);
@@ -483,16 +492,27 @@ export function AppShell(): React.ReactElement {
             </div>
           ) : null}
 
-          <GraphCanvas adapterRef={adapterRef} onContextMenu={setContextMenu} />
+          <GraphCanvas
+            adapterRef={adapterRef}
+            onContextMenu={setContextMenu}
+            onRequestContextMenu={openContextMenuFor}
+          />
 
           {contextMenu !== null ? (
             <div
               className="context-menu"
               role="menu"
               aria-label="Entity actions"
+              ref={(node) => {
+                if (node !== null) {
+                  node.focus();
+                }
+              }}
+              tabIndex={-1}
               style={{ left: `${contextMenu.clientX}px`, top: `${contextMenu.clientY}px` }}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
+                  event.preventDefault();
                   setContextMenu(null);
                 }
               }}

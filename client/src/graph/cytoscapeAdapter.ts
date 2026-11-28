@@ -41,6 +41,8 @@ const EDGE_PREFIX = "edge:";
  */
 export class GraphAdapter {
   private cy: Core | null = null;
+  private container: HTMLElement | null = null;
+  private onContextMenu: ((event: MouseEvent) => void) | null = null;
   private readonly callbacks: GraphCallbacks;
   private knownEntities = new Map<string, string>();
   private knownEdges = new Map<string, string>();
@@ -144,24 +146,62 @@ export class GraphAdapter {
       this.emitSelection();
     });
 
-    this.cy.on("contextmenu", (event) => {
-      const target = event.target;
-      if (target === undefined || !(target as NodeSingular).isNode()) {
+    // Cytoscape exposes no contextmenu event, so the DOM event drives the menu.
+    this.container = container;
+    this.onContextMenu = (event: MouseEvent): void => {
+      const node = this.nodeAt(event);
+      if (node === null) {
         return;
       }
-      const node = target as NodeSingular;
-      const entityId = node.id().replace(ENTITY_PREFIX, "");
-      const rendered = node.renderedPosition();
-      const container = this.cy?.container();
-      const bounds = container?.getBoundingClientRect();
       event.preventDefault();
       node.select();
       this.callbacks.onContextMenu({
-        entityId,
-        clientX: (bounds?.left ?? 0) + rendered.x,
-        clientY: (bounds?.top ?? 0) + rendered.y,
+        entityId: node.id().replace(ENTITY_PREFIX, ""),
+        clientX: event.clientX,
+        clientY: event.clientY,
       });
+    };
+    container.addEventListener("contextmenu", this.onContextMenu);
+  }
+
+  /** Screen position of a node, used to anchor the keyboard context menu. */
+  nodePosition(entityId: string): { clientX: number; clientY: number } | null {
+    const cy = this.cy;
+    const bounds = this.container?.getBoundingClientRect();
+    if (cy === null || bounds === undefined) {
+      return null;
+    }
+    const node = cy.getElementById(`${ENTITY_PREFIX}${entityId}`);
+    if (node.empty()) {
+      return null;
+    }
+    const rendered = node.renderedPosition();
+    return {
+      clientX: bounds.left + rendered.x,
+      clientY: bounds.top + rendered.y,
+    };
+  }
+
+  /** Find the node under a pointer position, if any. */
+  private nodeAt(event: MouseEvent): NodeSingular | null {
+    const cy = this.cy;
+    if (cy === null) {
+      return null;
+    }
+    const bounds = this.container?.getBoundingClientRect();
+    if (bounds === undefined) {
+      return null;
+    }
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
+    let found: NodeSingular | null = null;
+    cy.nodes().forEach((node) => {
+      const box = node.renderedBoundingBox();
+      if (x >= box.x1 && x <= box.x2 && y >= box.y1 && y <= box.y2) {
+        found = node as NodeSingular;
+      }
     });
+    return found;
   }
 
   /** Apply a snapshot with incremental add, update, and remove operations. */
@@ -361,6 +401,11 @@ export class GraphAdapter {
   }
 
   destroy(): void {
+    if (this.container !== null && this.onContextMenu !== null) {
+      this.container.removeEventListener("contextmenu", this.onContextMenu);
+    }
+    this.container = null;
+    this.onContextMenu = null;
     this.cy?.destroy();
     this.cy = null;
     this.knownEntities.clear();

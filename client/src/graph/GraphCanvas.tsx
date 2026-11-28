@@ -12,12 +12,17 @@ export type ContextMenuTarget = {
 export type GraphCanvasProps = {
   adapterRef: React.RefObject<GraphAdapter | null>;
   onContextMenu(target: ContextMenuTarget): void;
+  onRequestContextMenu(entityId: string): void;
 };
 
 /**
  * Owns the Cytoscape adapter and hands it snapshots; React keeps no graph instance.
  */
-export function GraphCanvas({ adapterRef, onContextMenu }: GraphCanvasProps): React.ReactElement {
+export function GraphCanvas({
+  adapterRef,
+  onContextMenu,
+  onRequestContextMenu,
+}: GraphCanvasProps): React.ReactElement {
   const { state, commands } = useApp();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [ready, setReady] = useState(false);
@@ -107,7 +112,24 @@ export function GraphCanvas({ adapterRef, onContextMenu }: GraphCanvasProps): Re
 
   return (
     <div className="graph-canvas">
-      <div className="graph-canvas__surface" ref={containerRef} data-testid="graph-surface" />
+      <div
+        className="graph-canvas__surface"
+        ref={containerRef}
+        data-testid="graph-surface"
+        tabIndex={0}
+        role="application"
+        aria-label="Graph canvas"
+        onKeyDown={(event) => {
+          if (event.key === "ContextMenu" || event.key === "F10") {
+            const entityId = state.selection.entityIds[0];
+            if (entityId === undefined) {
+              return;
+            }
+            event.preventDefault();
+            onRequestContextMenu(entityId);
+          }
+        }}
+      />
       {state.graph.entities.length === 0 ? (
         <p className="graph-canvas__empty">No entities in this investigation yet.</p>
       ) : null}
