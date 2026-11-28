@@ -87,6 +87,22 @@ class _ConflictingSettings(_DomainToIp):
     settings = (SettingSpec(key="api_key", label="Other API Key", secret=True),)
 
 
+class _NaNTimeout(_DomainToIp):
+    timeout_seconds = cast("int", float("nan"))
+
+
+class _NegativeTimeout(_DomainToIp):
+    timeout_seconds = -1
+
+
+class _FractionalTimeout(_DomainToIp):
+    timeout_seconds = cast("int", 1.5)
+
+
+class _BooleanTimeout(_DomainToIp):
+    timeout_seconds = cast("int", True)
+
+
 def _definition(
     entities: tuple[EntityDefinition, ...] = (_IpAddress(), _Domain()),
     transforms: tuple[Transform, ...] = (_IpToDomain(), _DomainToIp()),
@@ -169,6 +185,20 @@ def test_metadata_rejects_duplicate_identifiers() -> None:
 def test_metadata_rejects_conflicting_settings() -> None:
     with pytest.raises(ValueError, match="conflicting settings for key api_key"):
         _definition(transforms=(_DomainToIp(), _ConflictingSettings())).to_metadata()
+
+
+def test_metadata_rejects_invalid_timeouts() -> None:
+    for transform in (_NaNTimeout(), _NegativeTimeout(), _FractionalTimeout(), _BooleanTimeout()):
+        with pytest.raises(ValueError, match="transform domain_to_ip timeout_seconds"):
+            _definition(transforms=(transform,)).to_metadata()
+
+
+def test_valid_timeout_is_serialized_deterministically() -> None:
+    metadata = _definition().to_metadata()
+    payload = cast("dict[str, Any]", metadata.to_dict())
+
+    assert payload["transforms"][0]["timeout_seconds"] == 30
+    assert metadata.to_json() == _definition().to_metadata().to_json()
 
 
 def test_metadata_payload_cannot_be_mutated() -> None:

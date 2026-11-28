@@ -32,8 +32,9 @@ class PluginMetadata:
             _require_id(entity.get("type_id", ""), "entity type_id")
         _reject_duplicates(self.entities, "type_id", "entity type_id")
         for transform in self.transforms:
-            _require_id(transform.get("transform_id", ""), "transform transform_id")
+            transform_id = _require_id(transform.get("transform_id", ""), "transform transform_id")
             _require_id(transform.get("source_id", ""), "transform source_id")
+            _require_timeout(transform.get("timeout_seconds"), transform_id)
         _reject_duplicates(self.transforms, "transform_id", "transform id")
         object.__setattr__(self, "entities", tuple(_freeze(entity) for entity in self.entities))
         object.__setattr__(self, "transforms", tuple(_freeze(t) for t in self.transforms))
@@ -51,7 +52,7 @@ class PluginMetadata:
 
     def to_json(self) -> str:
         """Return metadata as deterministic JSON."""
-        return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
+        return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 @dataclass(frozen=True)
@@ -76,10 +77,18 @@ class PluginDefinition:
         )
 
 
-def _require_id(value: JSONValue, name: str) -> None:
+def _require_id(value: JSONValue, name: str) -> str:
     if not isinstance(value, str):
         raise ValueError(f"{name} must be a string")
     require_text(value, name)
+    return value
+
+
+def _require_timeout(value: JSONValue, transform_id: str) -> None:
+    """Reject timeouts a runner cannot execute."""
+
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"transform {transform_id} timeout_seconds must be a positive integer")
 
 
 def _reject_duplicates(items: Sequence[Mapping[str, JSONValue]], key: str, kind: str) -> None:
@@ -87,7 +96,7 @@ def _reject_duplicates(items: Sequence[Mapping[str, JSONValue]], key: str, kind:
     for item in items:
         value = item.get(key, "")
         if isinstance(value, str) and value in seen:
-            raise ValueError(f"duplicate {kind} {key}: {value}")
+            raise ValueError(f"duplicate {kind}: {value}")
         seen.add(str(value))
 
 
