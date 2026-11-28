@@ -282,7 +282,7 @@ class GraphRepository:
             FROM transform_observations AS observations
             JOIN transform_runs AS runs ON runs.id = observations.run_id
             WHERE runs.investigation_id = ?
-            ORDER BY observations.id
+            ORDER BY runs.created_at, observations.id
             """,
             (investigation_id,),
         )

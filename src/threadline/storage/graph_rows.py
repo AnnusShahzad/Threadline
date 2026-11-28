@@ -19,14 +19,18 @@ def encode_properties(properties: dict[str, JSONValue]) -> str:
 
 
 def decode_properties(value: str) -> dict[str, JSONValue]:
-    """Decode a stored JSON object."""
+    """Decode a stored JSON object and reject non-finite constants."""
     try:
-        decoded = json.loads(value)
-    except json.JSONDecodeError as error:
+        decoded = json.loads(value, parse_constant=_reject_json_constant)
+    except (json.JSONDecodeError, ValueError) as error:
         raise ValidationError(f"stored graph properties are not valid JSON: {error}") from error
     if not isinstance(decoded, dict):
         raise ValidationError("stored graph properties must be a JSON object")
     return decoded
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-finite JSON constant {value}")
 
 
 def entity_from_row(row: aiosqlite.Row) -> Entity:

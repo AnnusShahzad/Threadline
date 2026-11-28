@@ -14,6 +14,7 @@ from threadline.domain.models import (
     Investigation,
     PropertyObservation,
     RunStatus,
+    TransformResultPersistence,
     TransformRun,
 )
 
@@ -28,6 +29,7 @@ __all__ = [
     "PropertyObservation",
     "RunStatus",
     "ThreadlineError",
+    "TransformResultPersistence",
     "TransformRun",
     "ValidationError",
 ]

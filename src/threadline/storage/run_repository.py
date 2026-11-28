@@ -248,7 +248,7 @@ def _run_from_row(row: aiosqlite.Row) -> TransformRun:
         plugin_id=str(row[2]),
         plugin_version=str(row[3]),
         transform_id=str(row[4]),
-        input_entity_id=str(row[5]),
+        input_entity_id=None if row[5] is None else str(row[5]),
         status=RunStatus(str(row[6])),
         error_code=None if row[7] is None else str(row[7]),
         error_message=None if row[8] is None else str(row[8]),

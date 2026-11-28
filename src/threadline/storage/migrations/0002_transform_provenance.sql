@@ -8,7 +8,7 @@ CREATE TABLE transform_runs (
     plugin_id TEXT NOT NULL,
     plugin_version TEXT NOT NULL,
     transform_id TEXT NOT NULL,
-    input_entity_id TEXT NOT NULL REFERENCES entities (id) ON DELETE CASCADE,
+    input_entity_id TEXT REFERENCES entities (id) ON DELETE SET NULL,
     status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'failed')),
     error_code TEXT,
     error_message TEXT,

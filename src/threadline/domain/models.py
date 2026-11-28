@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -75,7 +76,7 @@ class TransformRun:
     plugin_id: str
     plugin_version: str
     transform_id: str
-    input_entity_id: str
+    input_entity_id: str | None
     status: RunStatus
     error_code: str | None
     error_message: str | None
@@ -83,6 +84,13 @@ class TransformRun:
     created_at: str
     started_at: str | None
     completed_at: str | None
+
+
+@dataclass(frozen=True)
+class TransformResultPersistence:
+    """Canonical IDs resolved from plugin-local entity refs."""
+
+    entity_ids: Mapping[str, str]
 
 
 @dataclass(frozen=True)

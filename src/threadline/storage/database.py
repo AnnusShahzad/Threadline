@@ -39,8 +39,8 @@ class Database:
     async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
         """Own one immediate transaction under the shared write lock."""
         async with self.write_lock:
-            await self.connection.execute("BEGIN IMMEDIATE")
             try:
+                await self.connection.execute("BEGIN IMMEDIATE")
                 yield self.connection
                 await self.connection.commit()
             except BaseException:

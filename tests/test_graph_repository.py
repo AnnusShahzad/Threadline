@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
 from threadline.config import Paths
 from threadline.domain import (
-    Edge,
-    Entity,
     GraphSnapshot,
-    PropertyObservation,
     RunStatus,
+    TransformResultPersistence,
     TransformRun,
 )
 from threadline.domain.errors import ConflictError, NotFoundError, ValidationError
@@ -22,6 +23,7 @@ from threadline.storage.graph_repository import GraphRepository
 from threadline.storage.investigation_repository import InvestigationRepository
 from threadline.storage.run_repository import RunRepository
 from threadline.storage.transform_result_repository import TransformResultRepository
+from threadline_sdk import EdgeDraft, EntityDraft
 
 
 async def _database(paths: Paths) -> Database:
@@ -90,20 +92,30 @@ async def test_canonical_graph_deduplicates_and_preserves_run_observations(
         second_run = await runs.create_queued(
             investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
         )
-        first = _transform_candidate(source, target, first_run.id, "first")
-        second = _transform_candidate(source, target, second_run.id, "second")
+        async with connection.transaction():
+            await connection.connection.executemany(
+                "UPDATE transform_runs SET created_at = ? WHERE id = ?",
+                [
+                    ("2026-01-01T00:00:00+00:00", first_run.id),
+                    ("2026-01-02T00:00:00+00:00", second_run.id),
+                ],
+            )
+        first = _transform_candidates("first")
+        second = _transform_candidates("second")
 
-        await results.persist_transform_result(
+        first_result = await results.persist_transform_result(
             investigation.id,
+            first_run.id,
+            source.id,
             entities=first[0],
             edges=first[1],
-            observations=first[2],
         )
-        await results.persist_transform_result(
+        second_result = await results.persist_transform_result(
             investigation.id,
+            second_run.id,
+            source.id,
             entities=second[0],
             edges=second[1],
-            observations=second[2],
         )
 
         statements: list[str] = []
@@ -112,13 +124,19 @@ async def test_canonical_graph_deduplicates_and_preserves_run_observations(
         await connection.connection.set_trace_callback(None)
 
         assert isinstance(snapshot, GraphSnapshot)
+        assert first_result.entity_ids["e1"] == source.id
+        assert second_result.entity_ids["e2"] == target.id
         assert len(snapshot.entities) == 2
         assert len(snapshot.edges) == 1
-        assert len(snapshot.observations) == 4
-        assert {observation.run_id for observation in snapshot.observations} == {
+        assert len(snapshot.observations) == 6
+        assert [observation.run_id for observation in snapshot.observations] == [
+            first_run.id,
+            first_run.id,
             first_run.id,
             second_run.id,
-        }
+            second_run.id,
+            second_run.id,
+        ]
         assert {
             observation.properties["source_marker"] for observation in snapshot.observations
         } == {"first", "second"}
@@ -130,7 +148,9 @@ async def test_canonical_graph_deduplicates_and_preserves_run_observations(
         await connection.close()
 
 
-async def test_transform_properties_stay_in_source_observations(paths: Paths) -> None:
+async def test_transform_result_uses_uuid_and_keeps_observed_properties_separate(
+    paths: Paths,
+) -> None:
     connection = await _database(paths)
     try:
         investigation = await InvestigationRepository(connection).create("Observation test")
@@ -140,79 +160,126 @@ async def test_transform_properties_stay_in_source_observations(paths: Paths) ->
         run = await RunRepository(connection).create_queued(
             investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
         )
-        candidate = Entity(
-            id=str(uuid.uuid4()),
-            investigation_id=investigation.id,
-            type="ipv4_address",
+        candidate = EntityDraft(
+            ref="e1",
+            type_id="ipv4_address",
             value="192.0.2.2",
             properties={"observed": "from-plugin"},
-            created_at="2026-01-01T00:00:00+00:00",
-        )
-        observation = PropertyObservation(
-            id=str(uuid.uuid4()),
-            run_id=run.id,
-            entity_id=candidate.id,
-            edge_id=None,
-            properties={"observed": "from-plugin"},
         )
 
-        await results.persist_transform_result(
+        result = await results.persist_transform_result(
             investigation.id,
+            run.id,
+            source.id,
             entities=(candidate,),
             edges=(),
-            observations=(observation,),
         )
 
+        canonical_id = result.entity_ids["e1"]
+        assert uuid.UUID(canonical_id)
+        assert canonical_id != candidate.ref
         snapshot = await graph.load_graph_snapshot(investigation.id)
-        observed_entity = next(entity for entity in snapshot.entities if entity.id == candidate.id)
+        observed_entity = next(entity for entity in snapshot.entities if entity.id == canonical_id)
         assert observed_entity.properties == {}
+        assert datetime.fromisoformat(observed_entity.created_at).tzinfo == UTC
         assert snapshot.observations[0].properties == {"observed": "from-plugin"}
     finally:
         await connection.close()
 
 
-async def test_atomic_persistence_rejects_cross_investigation_observations(
-    paths: Paths,
-) -> None:
+async def test_observed_properties_are_revalidated_with_strict_json(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Strict JSON")
+        source = await GraphRepository(connection).add_entity(
+            investigation.id, "domain", "input.example"
+        )
+        run = await RunRepository(connection).create_queued(
+            investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
+        )
+        invalid = cast(
+            EntityDraft,
+            SimpleNamespace(
+                ref="e1",
+                type_id="domain",
+                value="output.example",
+                properties={"invalid": float("nan")},
+            ),
+        )
+
+        with pytest.raises(ValidationError, match="finite JSON"):
+            await TransformResultRepository(connection).persist_transform_result(
+                investigation.id,
+                run.id,
+                source.id,
+                entities=(invalid,),
+                edges=(),
+            )
+    finally:
+        await connection.close()
+
+
+async def test_atomic_persistence_rejects_cross_investigation_run(paths: Paths) -> None:
     connection = await _database(paths)
     try:
         investigations = InvestigationRepository(connection)
         graph = GraphRepository(connection)
         results = TransformResultRepository(connection)
-        runs = RunRepository(connection)
         first = await investigations.create("First investigation")
         second = await investigations.create("Second investigation")
         second_source = await graph.add_entity(second.id, "domain", "second.example")
-        second_run = await runs.create_queued(
+        second_run = await RunRepository(connection).create_queued(
             second.id, "demo", "1.0.0", "domain_to_ip", second_source.id
-        )
-        candidate = Entity(
-            id=str(uuid.uuid4()),
-            investigation_id=first.id,
-            type="domain",
-            value="first.example",
-            properties={},
-            created_at="2026-01-01T00:00:00+00:00",
-        )
-        observation = PropertyObservation(
-            id=str(uuid.uuid4()),
-            run_id=second_run.id,
-            entity_id=candidate.id,
-            edge_id=None,
-            properties={"value": "wrong-investigation"},
         )
 
         with pytest.raises(ValidationError, match="investigation"):
             await results.persist_transform_result(
                 first.id,
-                entities=(candidate,),
+                second_run.id,
+                second_source.id,
+                entities=(EntityDraft("e1", "domain", "first.example"),),
                 edges=(),
-                observations=(observation,),
             )
 
         snapshot = await graph.load_graph_snapshot(first.id)
         assert snapshot.entities == ()
         assert snapshot.observations == ()
+    finally:
+        await connection.close()
+
+
+async def test_duplicate_observations_fail_loudly(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Duplicate test")
+        source = await GraphRepository(connection).add_entity(
+            investigation.id, "domain", "input.example"
+        )
+        run = await RunRepository(connection).create_queued(
+            investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
+        )
+
+        results = TransformResultRepository(connection)
+        await results.persist_transform_result(
+            investigation.id,
+            run.id,
+            source.id,
+            entities=(EntityDraft("e1", "domain", "same.example"),),
+            edges=(),
+        )
+
+        with pytest.raises(ConflictError, match="already has this observation"):
+            await results.persist_transform_result(
+                investigation.id,
+                run.id,
+                source.id,
+                entities=(EntityDraft("e2", "domain", "same.example"),),
+                edges=(),
+            )
+
+        snapshot = await GraphRepository(connection).load_graph_snapshot(investigation.id)
+        assert "same.example" in {entity.value for entity in snapshot.entities}
+        assert len(snapshot.observations) == 1
     finally:
         await connection.close()
 
@@ -224,53 +291,19 @@ async def test_entity_deletion_cascades_incident_edges_and_observations(
     try:
         investigation = await InvestigationRepository(connection).create("Cascade test")
         graph = GraphRepository(connection)
-        results = TransformResultRepository(connection)
         source = await graph.add_entity(investigation.id, "domain", "source.example")
         target = await graph.add_entity(investigation.id, "ipv4_address", "192.0.2.3")
         edge = await graph.add_edge(investigation.id, source.id, target.id, "resolves_to")
         run = await RunRepository(connection).create_queued(
             investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
         )
-        entity_candidate = Entity(
-            id=str(uuid.uuid4()),
-            investigation_id=investigation.id,
-            type=target.type,
-            value=target.value,
-            properties={},
-            created_at=target.created_at,
-        )
-        edge_candidate = Edge(
-            id=str(uuid.uuid4()),
-            investigation_id=investigation.id,
-            source_id=source.id,
-            target_id=entity_candidate.id,
-            label=edge.label,
-            properties={},
-            transform="domain_to_ip",
-            created_at=edge.created_at,
-        )
-        observations = (
-            PropertyObservation(
-                id=str(uuid.uuid4()),
-                run_id=run.id,
-                entity_id=entity_candidate.id,
-                edge_id=None,
-                properties={},
-            ),
-            PropertyObservation(
-                id=str(uuid.uuid4()),
-                run_id=run.id,
-                entity_id=None,
-                edge_id=edge_candidate.id,
-                properties={},
-            ),
-        )
 
-        await results.persist_transform_result(
+        result = await TransformResultRepository(connection).persist_transform_result(
             investigation.id,
-            entities=(entity_candidate,),
-            edges=(edge_candidate,),
-            observations=observations,
+            run.id,
+            source.id,
+            entities=(EntityDraft("e1", target.type, target.value),),
+            edges=(EdgeDraft("e1", "input", edge.label),),
         )
         await graph.delete_entity(target.id)
 
@@ -279,57 +312,44 @@ async def test_entity_deletion_cascades_incident_edges_and_observations(
         assert snapshot.edges == ()
         assert snapshot.observations == ()
         assert (await RunRepository(connection).get(run.id)).id == run.id
+        assert result.entity_ids["e1"] == target.id
     finally:
         await connection.close()
 
 
-def _transform_candidate(
-    source: Entity,
-    target: Entity,
-    run_id: str,
-    marker: str,
-    *,
-    candidate_value: str | None = None,
-) -> tuple[tuple[Entity, ...], tuple[Edge, ...], tuple[PropertyObservation, ...]]:
-    candidate_id = str(uuid.uuid4())
-    candidate = Entity(
-        id=candidate_id,
-        investigation_id=source.investigation_id,
-        type=source.type,
-        value=candidate_value or source.value,
-        properties={},
-        created_at=source.created_at,
-    )
-    edge = Edge(
-        id=str(uuid.uuid4()),
-        investigation_id=source.investigation_id,
-        source_id=candidate_id,
-        target_id=target.id,
-        label="resolves_to",
-        properties={},
-        transform="domain_to_ip",
-        created_at=source.created_at,
-    )
-    observations = (
-        PropertyObservation(
-            id=str(uuid.uuid4()),
-            run_id=run_id,
-            entity_id=candidate_id,
-            edge_id=None,
-            properties={"source_marker": marker},
-        ),
-        PropertyObservation(
-            id=str(uuid.uuid4()),
-            run_id=run_id,
-            entity_id=None,
-            edge_id=edge.id,
-            properties={"source_marker": marker},
-        ),
-    )
-    return (candidate,), (edge,), observations
+async def test_deleting_seed_entity_preserves_run_and_other_observations(
+    paths: Paths,
+) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Seed test")
+        graph = GraphRepository(connection)
+        runs = RunRepository(connection)
+        seed = await graph.add_entity(investigation.id, "domain", "seed.example")
+        run = await runs.create_queued(investigation.id, "demo", "1.0.0", "domain_to_ip", seed.id)
+        await TransformResultRepository(connection).persist_transform_result(
+            investigation.id,
+            run.id,
+            seed.id,
+            entities=(EntityDraft("e1", "domain", "output.example"),),
+            edges=(),
+        )
+
+        await graph.delete_entity(seed.id)
+
+        preserved = await runs.get(run.id)
+        assert preserved.id == run.id
+        assert preserved.input_entity_id is None
+        snapshot = await graph.load_graph_snapshot(investigation.id)
+        assert len(snapshot.observations) == 1
+        assert snapshot.observations[0].properties == {}
+    finally:
+        await connection.close()
 
 
-async def test_concurrent_atomic_writes_preserve_both_results(paths: Paths) -> None:
+async def test_concurrent_candidate_ref_collision_preserves_both_results(
+    paths: Paths,
+) -> None:
     connection = await _database(paths)
     try:
         investigation = await InvestigationRepository(connection).create("Concurrent test")
@@ -343,28 +363,27 @@ async def test_concurrent_atomic_writes_preserve_both_results(paths: Paths) -> N
         second_run = await runs.create_queued(
             investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
         )
-        first = _transform_candidate(
-            source, source, first_run.id, "first", candidate_value="first.example"
-        )
-        second = _transform_candidate(
-            source, source, second_run.id, "second", candidate_value="second.example"
-        )
 
-        await asyncio.gather(
+        first_result, second_result = await asyncio.gather(
             results.persist_transform_result(
                 investigation.id,
-                entities=first[0],
+                first_run.id,
+                source.id,
+                entities=(EntityDraft("e1", "domain", "first.example"),),
                 edges=(),
-                observations=first[2][:1],
             ),
             results.persist_transform_result(
                 investigation.id,
-                entities=second[0],
+                second_run.id,
+                source.id,
+                entities=(EntityDraft("e1", "domain", "second.example"),),
                 edges=(),
-                observations=second[2][:1],
             ),
         )
 
+        assert first_result.entity_ids["e1"] != second_result.entity_ids["e1"]
+        assert uuid.UUID(first_result.entity_ids["e1"])
+        assert uuid.UUID(second_result.entity_ids["e1"])
         snapshot = await graph.load_graph_snapshot(investigation.id)
         assert {entity.value for entity in snapshot.entities} == {
             "source.example",
@@ -385,37 +404,30 @@ async def test_concurrent_failed_write_does_not_erase_committed_data(paths: Path
         run = await RunRepository(connection).create_queued(
             investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
         )
-        valid = _transform_candidate(
-            source, source, run.id, "valid", candidate_value="valid.example"
-        )
-        invalid = PropertyObservation(
-            id=str(uuid.uuid4()),
-            run_id="missing-run",
-            entity_id=valid[0][0].id,
-            edge_id=None,
-            properties={},
-        )
 
         outcomes = await asyncio.gather(
             results.persist_transform_result(
                 investigation.id,
-                entities=valid[0],
+                run.id,
+                source.id,
+                entities=(EntityDraft("e1", "domain", "valid.example"),),
                 edges=(),
-                observations=valid[2][:1],
             ),
             results.persist_transform_result(
                 investigation.id,
-                entities=(),
+                "missing-run",
+                source.id,
+                entities=(EntityDraft("e2", "domain", "invalid.example"),),
                 edges=(),
-                observations=(invalid,),
             ),
             return_exceptions=True,
         )
 
-        assert sum(isinstance(outcome, GraphSnapshot) for outcome in outcomes) == 1
-        assert sum(isinstance(outcome, ValidationError) for outcome in outcomes) == 1
+        assert sum(isinstance(outcome, TransformResultPersistence) for outcome in outcomes) == 1
+        assert sum(isinstance(outcome, NotFoundError) for outcome in outcomes) == 1
         snapshot = await graph.load_graph_snapshot(investigation.id)
         assert "valid.example" in {entity.value for entity in snapshot.entities}
+        assert "invalid.example" not in {entity.value for entity in snapshot.entities}
     finally:
         await connection.close()
 
@@ -424,36 +436,41 @@ async def test_atomic_persistence_rolls_back_all_graph_writes(paths: Paths) -> N
     connection = await _database(paths)
     try:
         investigation = await InvestigationRepository(connection).create("Rollback test")
-        graph = GraphRepository(connection)
-        results = TransformResultRepository(connection)
-        candidate = Entity(
-            id=str(uuid.uuid4()),
-            investigation_id=investigation.id,
-            type="domain",
-            value="rollback.example",
-            properties={},
-            created_at="2026-01-01T00:00:00+00:00",
+        source = await GraphRepository(connection).add_entity(
+            investigation.id, "domain", "input.example"
         )
-        invalid_observation = PropertyObservation(
-            id=str(uuid.uuid4()),
-            run_id="missing-run",
-            entity_id=candidate.id,
-            edge_id=None,
-            properties={"value": "must not persist"},
+        run = await RunRepository(connection).create_queued(
+            investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
         )
 
-        with pytest.raises(ValidationError, match="missing-run"):
-            await results.persist_transform_result(
+        with pytest.raises(ValidationError, match="does not identify"):
+            await TransformResultRepository(connection).persist_transform_result(
                 investigation.id,
-                entities=(candidate,),
-                edges=(),
-                observations=(invalid_observation,),
+                run.id,
+                source.id,
+                entities=(EntityDraft("e1", "domain", "rollback.example"),),
+                edges=(EdgeDraft("missing", "input", "resolves_to"),),
             )
 
-        snapshot = await graph.load_graph_snapshot(investigation.id)
-        assert snapshot.entities == ()
-        assert snapshot.edges == ()
+        snapshot = await GraphRepository(connection).load_graph_snapshot(investigation.id)
+        assert "rollback.example" not in {entity.value for entity in snapshot.entities}
         assert snapshot.observations == ()
+    finally:
+        await connection.close()
+
+
+async def test_strict_json_read_rejects_non_finite_constants(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Strict read")
+        graph = GraphRepository(connection)
+        entity = await graph.add_entity(investigation.id, "domain", "input.example")
+        await connection.connection.execute(
+            "UPDATE entities SET properties = ? WHERE id = ?", ("NaN", entity.id)
+        )
+
+        with pytest.raises(ValidationError, match="non-finite JSON constant"):
+            await graph.get_entity(entity.id)
     finally:
         await connection.close()
 
@@ -462,8 +479,9 @@ async def test_run_repository_enforces_terminal_state_and_bounds_log(paths: Path
     connection = await _database(paths)
     try:
         investigation = await InvestigationRepository(connection).create("Run test")
-        graph = GraphRepository(connection)
-        source = await graph.add_entity(investigation.id, "domain", "runs.example")
+        source = await GraphRepository(connection).add_entity(
+            investigation.id, "domain", "runs.example"
+        )
         repository = RunRepository(connection)
 
         run = await repository.create_queued(
@@ -499,3 +517,14 @@ async def test_run_repository_enforces_terminal_state_and_bounds_log(paths: Path
             await repository.mark_running(failed_run.id)
     finally:
         await connection.close()
+
+
+def _transform_candidates(
+    marker: str,
+) -> tuple[tuple[EntityDraft, ...], tuple[EdgeDraft, ...]]:
+    entities = (
+        EntityDraft("e1", "domain", "example.com", {"source_marker": marker}),
+        EntityDraft("e2", "ipv4_address", "192.0.2.1", {"source_marker": marker}),
+    )
+    edges = (EdgeDraft("e1", "e2", "resolves_to", {"source_marker": marker}),)
+    return entities, edges
