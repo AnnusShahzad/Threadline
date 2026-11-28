@@ -657,7 +657,13 @@ export function AppShell(): React.ReactElement {
         ) : null}
       </div>
 
-      {state.panels.logs ? <LogDrawer logs={state.logs} onClear={commands.clearLogs} /> : null}
+      {state.panels.logs ? (
+        <LogDrawer
+          logs={state.logs}
+          onClear={commands.clearLogs}
+          onCollapse={() => commands.togglePanel("logs")}
+        />
+      ) : null}
       <StatusBar state={state} onToggleLogs={() => commands.togglePanel("logs")} />
 
       <SettingsDialog

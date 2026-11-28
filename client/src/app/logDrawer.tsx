@@ -4,14 +4,16 @@ import type { LogEntry } from "../state/appState";
 export type LogDrawerProps = {
   logs: LogEntry[];
   onClear(): void;
+  onCollapse(): void;
 };
 
 type SeverityFilter = "all" | LogEntry["severity"];
 
 /** Bounded client log drawer; values from the server never include secrets. */
-export function LogDrawer({ logs, onClear }: LogDrawerProps): React.ReactElement {
+export function LogDrawer({ logs, onClear, onCollapse }: LogDrawerProps): React.ReactElement {
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [pluginId, setPluginId] = useState<string>("all");
+  const [collapsed, setCollapsed] = useState(false);
 
   const pluginIds = useMemo(() => {
     const ids = new Set<string>();
@@ -68,28 +70,38 @@ export function LogDrawer({ logs, onClear }: LogDrawerProps): React.ReactElement
         <button type="button" className="log-drawer__clear" onClick={onClear}>
           Clear
         </button>
+        <button
+          type="button"
+          className="log-drawer__clear"
+          aria-expanded={!collapsed}
+          onClick={() => (collapsed ? setCollapsed(false) : onCollapse())}
+        >
+          {collapsed ? "Expand" : "Collapse"}
+        </button>
       </div>
-      <ol className="log-drawer__list">
-        {visible.length === 0 ? (
-          <li className="log-drawer__empty">No matching events.</li>
-        ) : (
-          visible.map((entry) => (
-            <li key={entry.id} className="log-drawer__entry" data-severity={entry.severity}>
-              <time className="log-drawer__time" dateTime={entry.at}>
-                {entry.at.slice(11, 19)}
-              </time>
-              <span className="log-drawer__severity">{entry.severity}</span>
-              <span className="log-drawer__message">{entry.message}</span>
-              {entry.pluginId === undefined ? null : (
-                <span className="log-drawer__plugin">{entry.pluginId}</span>
-              )}
-              {entry.runId === undefined ? null : (
-                <span className="log-drawer__run">{entry.runId.slice(0, 8)}</span>
-              )}
-            </li>
-          ))
-        )}
-      </ol>
+      {collapsed ? null : (
+        <ol className="log-drawer__list">
+          {visible.length === 0 ? (
+            <li className="log-drawer__empty">No matching events.</li>
+          ) : (
+            visible.map((entry) => (
+              <li key={entry.id} className="log-drawer__entry" data-severity={entry.severity}>
+                <time className="log-drawer__time" dateTime={entry.at}>
+                  {entry.at.slice(11, 19)}
+                </time>
+                <span className="log-drawer__severity">{entry.severity}</span>
+                <span className="log-drawer__message">{entry.message}</span>
+                {entry.pluginId === undefined ? null : (
+                  <span className="log-drawer__plugin">{entry.pluginId}</span>
+                )}
+                {entry.runId === undefined ? null : (
+                  <span className="log-drawer__run">{entry.runId.slice(0, 8)}</span>
+                )}
+              </li>
+            ))
+          )}
+        </ol>
+      )}
     </section>
   );
 }
