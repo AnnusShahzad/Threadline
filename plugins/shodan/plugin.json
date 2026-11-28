@@ -1,0 +1,6 @@
+{
+  "id": "shodan",
+  "name": "Shodan Services",
+  "version": "0.1.0",
+  "command": ["{python}", "plugin.py"]
+}

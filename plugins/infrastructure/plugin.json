@@ -1,0 +1,6 @@
+{
+  "id": "infrastructure",
+  "name": "Infrastructure Intelligence",
+  "version": "0.1.0",
+  "command": ["{python}", "plugin.py"]
+}
