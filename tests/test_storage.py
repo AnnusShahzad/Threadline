@@ -36,8 +36,14 @@ async def test_migrations_create_schema(paths: Paths) -> None:
 
     connection = await open_database(paths.database_file)
     try:
-        assert await _pragma_value(connection, "PRAGMA user_version") == 1
-        assert {"investigations", "entities", "edges"} <= await _table_names(connection)
+        assert await _pragma_value(connection, "PRAGMA user_version") == 2
+        assert {
+            "investigations",
+            "entities",
+            "edges",
+            "transform_runs",
+            "transform_observations",
+        } <= await _table_names(connection)
         assert await _pragma_value(connection, "PRAGMA journal_mode") == "wal"
         assert await _pragma_value(connection, "PRAGMA foreign_keys") == 1
     finally:
@@ -48,8 +54,8 @@ async def test_reapplying_migrations_leaves_the_version_alone(paths: Paths) -> N
     paths.ensure_directories()
     connection = await open_database(paths.database_file)
     try:
-        assert await apply_migrations(connection, MIGRATIONS_DIR) == 1
-        assert await _pragma_value(connection, "PRAGMA user_version") == 1
+        assert await apply_migrations(connection, MIGRATIONS_DIR) == 2
+        assert await _pragma_value(connection, "PRAGMA user_version") == 2
     finally:
         await connection.close()
 
