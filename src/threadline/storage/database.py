@@ -1,7 +1,10 @@
-"""Open the SQLite database with the pragmas and schema Threadline depends on."""
+"""Own the SQLite connection, write lock, and transaction boundary."""
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import aiosqlite
@@ -19,8 +22,38 @@ PRAGMAS = (
 )
 
 
-async def open_database(database_file: Path) -> aiosqlite.Connection:
-    """Return an open connection whose schema is at the latest migration."""
+class Database:
+    """Hold one connection and serialize every write transaction."""
+
+    def __init__(self, connection: aiosqlite.Connection) -> None:
+        self.connection = connection
+        self.write_lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def read(self) -> AsyncIterator[aiosqlite.Connection]:
+        """Wait for any write transaction, then yield the connection."""
+        async with self.write_lock:
+            yield self.connection
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
+        """Own one immediate transaction under the shared write lock."""
+        async with self.write_lock:
+            await self.connection.execute("BEGIN IMMEDIATE")
+            try:
+                yield self.connection
+                await self.connection.commit()
+            except BaseException:
+                await self.connection.rollback()
+                raise
+
+    async def close(self) -> None:
+        """Close the underlying connection."""
+        await self.connection.close()
+
+
+async def open_database(database_file: Path) -> Database:
+    """Return an open database whose schema is at the latest migration."""
     database_file.parent.mkdir(parents=True, exist_ok=True)
     connection = await aiosqlite.connect(database_file)
     try:
@@ -33,4 +66,4 @@ async def open_database(database_file: Path) -> aiosqlite.Connection:
         # file stays locked for the lifetime of the process.
         await connection.close()
         raise
-    return connection
+    return Database(connection)

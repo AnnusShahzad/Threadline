@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
-import aiosqlite
 import pytest
 
 from threadline.config import Paths
@@ -17,13 +17,14 @@ from threadline.domain import (
     TransformRun,
 )
 from threadline.domain.errors import ConflictError, NotFoundError, ValidationError
-from threadline.storage.database import open_database
+from threadline.storage.database import Database, open_database
 from threadline.storage.graph_repository import GraphRepository
 from threadline.storage.investigation_repository import InvestigationRepository
 from threadline.storage.run_repository import RunRepository
+from threadline.storage.transform_result_repository import TransformResultRepository
 
 
-async def _database(paths: Paths) -> aiosqlite.Connection:
+async def _database(paths: Paths) -> Database:
     paths.ensure_directories()
     return await open_database(paths.database_file)
 
@@ -61,6 +62,7 @@ async def test_canonical_graph_deduplicates_and_preserves_run_observations(
     try:
         investigations = InvestigationRepository(connection)
         graph = GraphRepository(connection)
+        results = TransformResultRepository(connection)
         runs = RunRepository(connection)
         investigation = await investigations.create("Provenance test")
         source = await graph.add_entity(investigation.id, "domain", "example.com")
@@ -91,13 +93,13 @@ async def test_canonical_graph_deduplicates_and_preserves_run_observations(
         first = _transform_candidate(source, target, first_run.id, "first")
         second = _transform_candidate(source, target, second_run.id, "second")
 
-        await graph.persist_transform_result(
+        await results.persist_transform_result(
             investigation.id,
             entities=first[0],
             edges=first[1],
             observations=first[2],
         )
-        await graph.persist_transform_result(
+        await results.persist_transform_result(
             investigation.id,
             entities=second[0],
             edges=second[1],
@@ -105,9 +107,9 @@ async def test_canonical_graph_deduplicates_and_preserves_run_observations(
         )
 
         statements: list[str] = []
-        await connection.set_trace_callback(statements.append)
+        await connection.connection.set_trace_callback(statements.append)
         snapshot = await graph.load_graph_snapshot(investigation.id)
-        await connection.set_trace_callback(None)
+        await connection.connection.set_trace_callback(None)
 
         assert isinstance(snapshot, GraphSnapshot)
         assert len(snapshot.entities) == 2
@@ -133,6 +135,7 @@ async def test_transform_properties_stay_in_source_observations(paths: Paths) ->
     try:
         investigation = await InvestigationRepository(connection).create("Observation test")
         graph = GraphRepository(connection)
+        results = TransformResultRepository(connection)
         source = await graph.add_entity(investigation.id, "domain", "input.example")
         run = await RunRepository(connection).create_queued(
             investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
@@ -153,7 +156,7 @@ async def test_transform_properties_stay_in_source_observations(paths: Paths) ->
             properties={"observed": "from-plugin"},
         )
 
-        await graph.persist_transform_result(
+        await results.persist_transform_result(
             investigation.id,
             entities=(candidate,),
             edges=(),
@@ -175,6 +178,7 @@ async def test_atomic_persistence_rejects_cross_investigation_observations(
     try:
         investigations = InvestigationRepository(connection)
         graph = GraphRepository(connection)
+        results = TransformResultRepository(connection)
         runs = RunRepository(connection)
         first = await investigations.create("First investigation")
         second = await investigations.create("Second investigation")
@@ -199,7 +203,7 @@ async def test_atomic_persistence_rejects_cross_investigation_observations(
         )
 
         with pytest.raises(ValidationError, match="investigation"):
-            await graph.persist_transform_result(
+            await results.persist_transform_result(
                 first.id,
                 entities=(candidate,),
                 edges=(),
@@ -220,6 +224,7 @@ async def test_entity_deletion_cascades_incident_edges_and_observations(
     try:
         investigation = await InvestigationRepository(connection).create("Cascade test")
         graph = GraphRepository(connection)
+        results = TransformResultRepository(connection)
         source = await graph.add_entity(investigation.id, "domain", "source.example")
         target = await graph.add_entity(investigation.id, "ipv4_address", "192.0.2.3")
         edge = await graph.add_edge(investigation.id, source.id, target.id, "resolves_to")
@@ -261,7 +266,7 @@ async def test_entity_deletion_cascades_incident_edges_and_observations(
             ),
         )
 
-        await graph.persist_transform_result(
+        await results.persist_transform_result(
             investigation.id,
             entities=(entity_candidate,),
             edges=(edge_candidate,),
@@ -283,13 +288,15 @@ def _transform_candidate(
     target: Entity,
     run_id: str,
     marker: str,
+    *,
+    candidate_value: str | None = None,
 ) -> tuple[tuple[Entity, ...], tuple[Edge, ...], tuple[PropertyObservation, ...]]:
     candidate_id = str(uuid.uuid4())
     candidate = Entity(
         id=candidate_id,
         investigation_id=source.investigation_id,
         type=source.type,
-        value=source.value,
+        value=candidate_value or source.value,
         properties={},
         created_at=source.created_at,
     )
@@ -322,11 +329,103 @@ def _transform_candidate(
     return (candidate,), (edge,), observations
 
 
+async def test_concurrent_atomic_writes_preserve_both_results(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Concurrent test")
+        graph = GraphRepository(connection)
+        results = TransformResultRepository(connection)
+        source = await graph.add_entity(investigation.id, "domain", "source.example")
+        runs = RunRepository(connection)
+        first_run = await runs.create_queued(
+            investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
+        )
+        second_run = await runs.create_queued(
+            investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
+        )
+        first = _transform_candidate(
+            source, source, first_run.id, "first", candidate_value="first.example"
+        )
+        second = _transform_candidate(
+            source, source, second_run.id, "second", candidate_value="second.example"
+        )
+
+        await asyncio.gather(
+            results.persist_transform_result(
+                investigation.id,
+                entities=first[0],
+                edges=(),
+                observations=first[2][:1],
+            ),
+            results.persist_transform_result(
+                investigation.id,
+                entities=second[0],
+                edges=(),
+                observations=second[2][:1],
+            ),
+        )
+
+        snapshot = await graph.load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {
+            "source.example",
+            "first.example",
+            "second.example",
+        }
+    finally:
+        await connection.close()
+
+
+async def test_concurrent_failed_write_does_not_erase_committed_data(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Failure isolation")
+        graph = GraphRepository(connection)
+        results = TransformResultRepository(connection)
+        source = await graph.add_entity(investigation.id, "domain", "source.example")
+        run = await RunRepository(connection).create_queued(
+            investigation.id, "demo", "1.0.0", "domain_to_ip", source.id
+        )
+        valid = _transform_candidate(
+            source, source, run.id, "valid", candidate_value="valid.example"
+        )
+        invalid = PropertyObservation(
+            id=str(uuid.uuid4()),
+            run_id="missing-run",
+            entity_id=valid[0][0].id,
+            edge_id=None,
+            properties={},
+        )
+
+        outcomes = await asyncio.gather(
+            results.persist_transform_result(
+                investigation.id,
+                entities=valid[0],
+                edges=(),
+                observations=valid[2][:1],
+            ),
+            results.persist_transform_result(
+                investigation.id,
+                entities=(),
+                edges=(),
+                observations=(invalid,),
+            ),
+            return_exceptions=True,
+        )
+
+        assert sum(isinstance(outcome, GraphSnapshot) for outcome in outcomes) == 1
+        assert sum(isinstance(outcome, ValidationError) for outcome in outcomes) == 1
+        snapshot = await graph.load_graph_snapshot(investigation.id)
+        assert "valid.example" in {entity.value for entity in snapshot.entities}
+    finally:
+        await connection.close()
+
+
 async def test_atomic_persistence_rolls_back_all_graph_writes(paths: Paths) -> None:
     connection = await _database(paths)
     try:
         investigation = await InvestigationRepository(connection).create("Rollback test")
         graph = GraphRepository(connection)
+        results = TransformResultRepository(connection)
         candidate = Entity(
             id=str(uuid.uuid4()),
             investigation_id=investigation.id,
@@ -344,7 +443,7 @@ async def test_atomic_persistence_rolls_back_all_graph_writes(paths: Paths) -> N
         )
 
         with pytest.raises(ValidationError, match="missing-run"):
-            await graph.persist_transform_result(
+            await results.persist_transform_result(
                 investigation.id,
                 entities=(candidate,),
                 edges=(),

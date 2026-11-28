@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
 
 import aiosqlite
 
@@ -14,6 +13,8 @@ from threadline.domain import (
     TransformRun,
     ValidationError,
 )
+from threadline.storage.database import Database
+from threadline.storage.values import require_text, utc_now
 
 MAX_LOG_BYTES = 64 * 1024
 
@@ -21,8 +22,8 @@ MAX_LOG_BYTES = 64 * 1024
 class RunRepository:
     """Store transform state transitions and safe diagnostic text."""
 
-    def __init__(self, connection: aiosqlite.Connection) -> None:
-        self._connection = connection
+    def __init__(self, database: Database) -> None:
+        self._database = database
 
     async def create_queued(
         self,
@@ -33,139 +34,145 @@ class RunRepository:
         input_entity_id: str,
     ) -> TransformRun:
         """Create one queued run for an existing investigation entity."""
-        clean_plugin_id = _require_text(plugin_id, "plugin id")
-        clean_plugin_version = _require_text(plugin_version, "plugin version")
-        clean_transform_id = _require_text(transform_id, "transform id")
-        await self._require_input_entity(investigation_id, input_entity_id)
-        run = TransformRun(
-            id=str(uuid.uuid4()),
-            investigation_id=investigation_id,
-            plugin_id=clean_plugin_id,
-            plugin_version=clean_plugin_version,
-            transform_id=clean_transform_id,
-            input_entity_id=input_entity_id,
-            status=RunStatus.QUEUED,
-            error_code=None,
-            error_message=None,
-            log="",
-            created_at=_utc_now(),
-            started_at=None,
-            completed_at=None,
-        )
-        await self._connection.execute(
-            """
-            INSERT INTO transform_runs (
-                id, investigation_id, plugin_id, plugin_version, transform_id,
-                input_entity_id, status, error_code, error_message, log,
-                created_at, started_at, completed_at
+        clean_plugin_id = require_text(plugin_id, "plugin id")
+        clean_plugin_version = require_text(plugin_version, "plugin version")
+        clean_transform_id = require_text(transform_id, "transform id")
+        async with self._database.transaction():
+            await self._require_input_entity(investigation_id, input_entity_id)
+            run = TransformRun(
+                id=str(uuid.uuid4()),
+                investigation_id=investigation_id,
+                plugin_id=clean_plugin_id,
+                plugin_version=clean_plugin_version,
+                transform_id=clean_transform_id,
+                input_entity_id=input_entity_id,
+                status=RunStatus.QUEUED,
+                error_code=None,
+                error_message=None,
+                log="",
+                created_at=utc_now(),
+                started_at=None,
+                completed_at=None,
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                run.id,
-                run.investigation_id,
-                run.plugin_id,
-                run.plugin_version,
-                run.transform_id,
-                run.input_entity_id,
-                run.status.value,
-                run.error_code,
-                run.error_message,
-                run.log,
-                run.created_at,
-                run.started_at,
-                run.completed_at,
-            ),
-        )
-        await self._connection.commit()
+            await self._database.connection.execute(
+                """
+                INSERT INTO transform_runs (
+                    id, investigation_id, plugin_id, plugin_version, transform_id,
+                    input_entity_id, status, error_code, error_message, log,
+                    created_at, started_at, completed_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run.id,
+                    run.investigation_id,
+                    run.plugin_id,
+                    run.plugin_version,
+                    run.transform_id,
+                    run.input_entity_id,
+                    run.status.value,
+                    run.error_code,
+                    run.error_message,
+                    run.log,
+                    run.created_at,
+                    run.started_at,
+                    run.completed_at,
+                ),
+            )
         return run
 
     async def mark_running(self, run_id: str) -> TransformRun:
         """Move one queued run to running."""
-        run = await self.get(run_id)
-        if run.status is not RunStatus.QUEUED:
-            raise ConflictError(
-                f"transform run {run_id} cannot move from {run.status.value} to running"
+        async with self._database.transaction():
+            run = await self._get(run_id)
+            if run.status is not RunStatus.QUEUED:
+                raise ConflictError(
+                    f"transform run {run_id} cannot move from {run.status.value} to running"
+                )
+            changed = await self._update_status(
+                run_id, RunStatus.QUEUED, RunStatus.RUNNING, started_at=utc_now()
             )
-        changed = await self._update_status(
-            run_id, RunStatus.QUEUED, RunStatus.RUNNING, started_at=_utc_now()
-        )
-        if changed == 0:
-            raise ConflictError(f"transform run {run_id} status changed before running")
-        return await self.get(run_id)
+            if changed == 0:
+                raise ConflictError(f"transform run {run_id} status changed before running")
+            return await self._get(run_id)
 
     async def append_log(self, run_id: str, message: str) -> TransformRun:
         """Append safe diagnostic text, retaining at most 64 KiB."""
         if not message:
             raise ValidationError("transform run log message must not be empty")
-        run = await self.get(run_id)
-        if run.status in {RunStatus.SUCCEEDED, RunStatus.FAILED}:
-            raise ConflictError(
-                f"transform run {run_id} cannot append log while {run.status.value}"
+        async with self._database.transaction():
+            run = await self._get(run_id)
+            if run.status in {RunStatus.SUCCEEDED, RunStatus.FAILED}:
+                raise ConflictError(
+                    f"transform run {run_id} cannot append log while {run.status.value}"
+                )
+            bounded = _bounded_log(run.log + message)
+            cursor = await self._database.connection.execute(
+                "UPDATE transform_runs SET log = ? WHERE id = ?", (bounded, run_id)
             )
-        bounded = _bounded_log(run.log + message)
-        cursor = await self._connection.execute(
-            "UPDATE transform_runs SET log = ? WHERE id = ?", (bounded, run_id)
-        )
-        try:
-            changed = cursor.rowcount
-        finally:
-            await cursor.close()
-        if changed == 0:
-            raise NotFoundError(f"transform run {run_id} does not exist")
-        await self._connection.commit()
-        return await self.get(run_id)
+            try:
+                changed = cursor.rowcount
+            finally:
+                await cursor.close()
+            if changed == 0:
+                raise NotFoundError(f"transform run {run_id} does not exist")
+            return await self._get(run_id)
 
     async def mark_succeeded(self, run_id: str) -> TransformRun:
         """Move one running run to succeeded."""
-        run = await self.get(run_id)
-        if run.status is not RunStatus.RUNNING:
-            raise ConflictError(
-                f"transform run {run_id} cannot move from {run.status.value} to succeeded"
+        async with self._database.transaction():
+            run = await self._get(run_id)
+            if run.status is not RunStatus.RUNNING:
+                raise ConflictError(
+                    f"transform run {run_id} cannot move from {run.status.value} to succeeded"
+                )
+            changed = await self._update_status(
+                run_id, RunStatus.RUNNING, RunStatus.SUCCEEDED, completed_at=utc_now()
             )
-        changed = await self._update_status(
-            run_id, RunStatus.RUNNING, RunStatus.SUCCEEDED, completed_at=_utc_now()
-        )
-        if changed == 0:
-            raise ConflictError(f"transform run {run_id} status changed before succeeding")
-        return await self.get(run_id)
+            if changed == 0:
+                raise ConflictError(f"transform run {run_id} status changed before succeeding")
+            return await self._get(run_id)
 
     async def mark_failed(self, run_id: str, error_code: str, error_message: str) -> TransformRun:
         """Move one queued or running run to failed."""
-        clean_code = _require_text(error_code, "error code")
-        clean_message = _require_text(error_message, "error message")
-        run = await self.get(run_id)
-        if run.status not in {RunStatus.QUEUED, RunStatus.RUNNING}:
-            raise ConflictError(
-                f"transform run {run_id} cannot move from {run.status.value} to failed"
+        clean_code = require_text(error_code, "error code")
+        clean_message = require_text(error_message, "error message")
+        async with self._database.transaction():
+            run = await self._get(run_id)
+            if run.status not in {RunStatus.QUEUED, RunStatus.RUNNING}:
+                raise ConflictError(
+                    f"transform run {run_id} cannot move from {run.status.value} to failed"
+                )
+            cursor = await self._database.connection.execute(
+                """
+                UPDATE transform_runs
+                SET status = ?, error_code = ?, error_message = ?, completed_at = ?
+                WHERE id = ? AND status = ?
+                """,
+                (
+                    RunStatus.FAILED.value,
+                    clean_code,
+                    clean_message,
+                    utc_now(),
+                    run_id,
+                    run.status.value,
+                ),
             )
-        cursor = await self._connection.execute(
-            """
-            UPDATE transform_runs
-            SET status = ?, error_code = ?, error_message = ?, completed_at = ?
-            WHERE id = ? AND status = ?
-            """,
-            (
-                RunStatus.FAILED.value,
-                clean_code,
-                clean_message,
-                _utc_now(),
-                run_id,
-                run.status.value,
-            ),
-        )
-        try:
-            changed = cursor.rowcount
-        finally:
-            await cursor.close()
-        if changed == 0:
-            raise ConflictError(f"transform run {run_id} status changed before failing")
-        await self._connection.commit()
-        return await self.get(run_id)
+            try:
+                changed = cursor.rowcount
+            finally:
+                await cursor.close()
+            if changed == 0:
+                raise ConflictError(f"transform run {run_id} status changed before failing")
+            return await self._get(run_id)
 
     async def get(self, run_id: str) -> TransformRun:
         """Return one transform run."""
-        cursor = await self._connection.execute(
+        async with self._database.read():
+            return await self._get(run_id)
+
+    async def _get(self, run_id: str) -> TransformRun:
+        cursor = await self._database.connection.execute(
             """
             SELECT id, investigation_id, plugin_id, plugin_version, transform_id,
                    input_entity_id, status, error_code, error_message, log,
@@ -192,7 +199,7 @@ class RunRepository:
         started_at: str | None = None,
         completed_at: str | None = None,
     ) -> int:
-        cursor = await self._connection.execute(
+        cursor = await self._database.connection.execute(
             """
             UPDATE transform_runs
             SET status = ?,
@@ -203,14 +210,12 @@ class RunRepository:
             (new_status.value, started_at, completed_at, run_id, expected.value),
         )
         try:
-            changed = cursor.rowcount
+            return cursor.rowcount
         finally:
             await cursor.close()
-        await self._connection.commit()
-        return changed
 
     async def _require_input_entity(self, investigation_id: str, input_entity_id: str) -> None:
-        cursor = await self._connection.execute(
+        cursor = await self._database.connection.execute(
             """
             SELECT entities.investigation_id
             FROM entities
@@ -229,22 +234,11 @@ class RunRepository:
             )
 
 
-def _require_text(value: str, name: str) -> str:
-    clean_value = value.strip()
-    if not clean_value:
-        raise ValidationError(f"{name} must not be empty")
-    return clean_value
-
-
 def _bounded_log(log: str) -> str:
     encoded = log.encode("utf-8")
     if len(encoded) <= MAX_LOG_BYTES:
         return log
     return encoded[-MAX_LOG_BYTES:].decode("utf-8", errors="ignore")
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat()
 
 
 def _run_from_row(row: aiosqlite.Row) -> TransformRun:

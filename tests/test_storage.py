@@ -34,7 +34,8 @@ async def _table_names(connection: aiosqlite.Connection) -> set[str]:
 async def test_migrations_create_schema(paths: Paths) -> None:
     paths.ensure_directories()
 
-    connection = await open_database(paths.database_file)
+    database = await open_database(paths.database_file)
+    connection = database.connection
     try:
         assert await _pragma_value(connection, "PRAGMA user_version") == 2
         assert {
@@ -52,7 +53,8 @@ async def test_migrations_create_schema(paths: Paths) -> None:
 
 async def test_reapplying_migrations_leaves_the_version_alone(paths: Paths) -> None:
     paths.ensure_directories()
-    connection = await open_database(paths.database_file)
+    database = await open_database(paths.database_file)
+    connection = database.connection
     try:
         assert await apply_migrations(connection, MIGRATIONS_DIR) == 2
         assert await _pragma_value(connection, "PRAGMA user_version") == 2

@@ -8,6 +8,8 @@ import aiosqlite
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 
+from threadline.storage.database import Database
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -15,10 +17,11 @@ router = APIRouter()
 
 @router.get("/api/health")
 async def health(request: Request) -> JSONResponse:
-    database: aiosqlite.Connection = request.app.state.database
+    database: Database = request.app.state.database
     try:
-        cursor = await database.execute("SELECT 1")
-        await cursor.close()
+        async with database.read():
+            cursor = await database.connection.execute("SELECT 1")
+            await cursor.close()
     except aiosqlite.Error:
         # The response stays free of local paths; the log carries the detail.
         logger.exception("health check could not query SQLite")
