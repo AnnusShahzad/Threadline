@@ -66,6 +66,7 @@ class DNSRecord(EntityDefinition):
     property_specs = (
         PropertySpec(key="record_type", label="Record Type"),
         PropertySpec(key="value", label="Record Value"),
+        PropertySpec(key="ttl", label="TTL", data_type="integer"),
     )
 
     def normalize(self, value: str) -> str:

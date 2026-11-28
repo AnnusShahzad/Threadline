@@ -101,6 +101,15 @@ async def test_built_in_entity_types_are_always_registered(tmp_path: Path) -> No
         assert registry.find_entity_type(type_id) is not None
 
 
+async def test_builtin_dns_record_declares_the_properties_sources_emit(tmp_path: Path) -> None:
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    dns_record = registry.find_entity_type("dns_record")
+    assert dns_record is not None
+    specs = {spec.key: spec.data_type for spec in dns_record.property_specs}
+    assert specs == {"record_type": "string", "value": "string", "ttl": "integer"}
+
+
 async def test_duplicate_plugin_ids_are_disabled_with_a_reason(tmp_path: Path) -> None:
     _write_plugin(tmp_path / "first", _manifest())
     _write_plugin(tmp_path / "second", _manifest())
