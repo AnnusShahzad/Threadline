@@ -41,6 +41,9 @@ async def _schema_version(connection: aiosqlite.Connection) -> int:
 
 async def _apply_one(connection: aiosqlite.Connection, version: int, migration_file: Path) -> None:
     try:
+        # A migration script may toggle connection pragmas, and SQLite ignores those
+        # inside a transaction, so no transaction may be open when the script runs.
+        await connection.commit()
         await connection.executescript(migration_file.read_text(encoding="utf-8"))
         # PRAGMA values cannot be bound as parameters; ``version`` is an int parsed from the
         # filename, so interpolating it cannot carry foreign SQL.
