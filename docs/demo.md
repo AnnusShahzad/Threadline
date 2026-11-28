@@ -14,8 +14,9 @@ the steps and compare against your own results.
 - The project dependencies installed with `uv sync`.
 - A browser, for the client.
 
-The plugin sources call `dnspython` and `httpx` at runtime, and both are
-project dependencies, so `uv sync` installs them:
+The plugin sources call `dnspython` and `httpx` at runtime, so both must be
+declared as runtime dependencies of the project. With them declared, one
+command installs everything the plugins need:
 
 ```bash
 uv sync
