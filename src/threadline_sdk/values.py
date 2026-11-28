@@ -1,15 +1,27 @@
 """Immutable value objects exchanged between Threadline and plugin processes.
 
 Every value carried across the plugin boundary is JSON-compatible: strings,
-numbers, booleans, null, and nested sequences or string-keyed mappings.
+finite numbers, booleans, null, and nested lists, tuples, or string-keyed
+mappings. Mappings are copied on construction, so later caller mutation cannot
+smuggle unchecked values across the boundary.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
-type JSONValue = str | int | float | bool | None | Sequence[JSONValue] | Mapping[str, JSONValue]
+type JSONValue = (
+    str
+    | int
+    | float
+    | bool
+    | None
+    | list[JSONValue]
+    | tuple[JSONValue, ...]
+    | Mapping[str, JSONValue]
+)
 
 
 def require_text(value: str, name: str) -> None:
@@ -19,22 +31,36 @@ def require_text(value: str, name: str) -> None:
         raise ValueError(f"{name} must not be blank")
 
 
-def require_json(value: object, name: str) -> None:
-    """Reject values that cannot survive a JSON round trip."""
+def require_json(value: object, name: str) -> JSONValue:
+    """Return a JSON-safe copy of value, rejecting anything JSON cannot carry."""
 
-    if value is None or isinstance(value, (str, bool, int, float)):
-        return
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{name} must be a finite number")
+        return value
     if isinstance(value, Mapping):
+        copied: dict[str, JSONValue] = {}
         for key, item in value.items():
             if not isinstance(key, str):
                 raise ValueError(f"{name} keys must be strings")
-            require_json(item, f"{name}.{key}")
-        return
+            copied[key] = require_json(item, f"{name}.{key}")
+        return copied
     if isinstance(value, (list, tuple)):
-        for index, item in enumerate(value):
-            require_json(item, f"{name}[{index}]")
-        return
+        return [require_json(item, f"{name}[{index}]") for index, item in enumerate(value)]
     raise ValueError(f"{name} must be JSON-compatible")
+
+
+def copy_json_object(payload: Mapping[str, JSONValue], name: str) -> dict[str, JSONValue]:
+    """Return a validated deep copy of a JSON object."""
+
+    copied: dict[str, JSONValue] = {}
+    for key, value in payload.items():
+        if not isinstance(key, str):
+            raise ValueError(f"{name} keys must be strings")
+        copied[key] = require_json(value, f"{name}.{key}")
+    return copied
 
 
 @dataclass(frozen=True)
@@ -89,7 +115,9 @@ class EntitySnapshot:
         require_text(self.ref, "entity ref")
         require_text(self.type_id, "entity type_id")
         require_text(self.value, "entity value")
-        require_json(self.properties, "entity properties")
+        object.__setattr__(
+            self, "properties", copy_json_object(self.properties, "entity properties")
+        )
 
 
 @dataclass(frozen=True)
@@ -105,7 +133,9 @@ class EntityDraft:
         require_text(self.ref, "entity ref")
         require_text(self.type_id, "entity type_id")
         require_text(self.value, "entity value")
-        require_json(self.properties, "entity properties")
+        object.__setattr__(
+            self, "properties", copy_json_object(self.properties, "entity properties")
+        )
 
 
 @dataclass(frozen=True)
@@ -121,7 +151,7 @@ class EdgeDraft:
         require_text(self.source_ref, "edge source_ref")
         require_text(self.target_ref, "edge target_ref")
         require_text(self.label, "edge label")
-        require_json(self.properties, "edge properties")
+        object.__setattr__(self, "properties", copy_json_object(self.properties, "edge properties"))
 
 
 @dataclass(frozen=True)
