@@ -1,0 +1,21 @@
+/* Graph canvas surface and node chrome. */
+
+.graph-canvas {
+  position: relative;
+  min-height: 0;
+}
+
+.graph-canvas__surface {
+  position: absolute;
+  inset: 0;
+}
+
+.graph-canvas__empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
