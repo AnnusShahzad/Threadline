@@ -1,10 +1,13 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LogDrawer } from "./logDrawer";
 import { MenuBar, type MenuDefinition } from "./menuBar";
 import { StatusBar } from "./statusBar";
 import { TOOLBAR_ICONS, Toolbar, type ToolbarAction } from "./toolbar";
 import { GraphAdapter } from "../graph/cytoscapeAdapter";
 import { GraphCanvas, type ContextMenuTarget } from "../graph/GraphCanvas";
+import { EntityPalette } from "../panels/EntityPalette";
+import { Inspector } from "../panels/Inspector";
+import { InvestigationPicker } from "../panels/InvestigationPicker";
 import { useApp } from "../state/AppContext";
 import type { LayoutName } from "../state/appState";
 
@@ -12,6 +15,15 @@ export function AppShell(): React.ReactElement {
   const { state, commands } = useApp();
   const adapterRef = useRef<GraphAdapter | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
+  const [linkMode, setLinkMode] = useState(false);
+  const [linkSourceId, setLinkSourceId] = useState<string | null>(null);
+  const [linkLabel, setLinkLabel] = useState("");
+
+  const selectedEntityId = state.selection.entityIds[0];
+  const selectedEntity = useMemo(
+    () => state.graph.entities.find((entity) => entity.id === selectedEntityId),
+    [selectedEntityId, state.graph.entities],
+  );
 
   const graphCommand = useCallback(
     (command: "zoomIn" | "zoomOut" | "fit" | "reset") => {
@@ -32,6 +44,68 @@ export function AppShell(): React.ReactElement {
     [],
   );
 
+  const startLink = useCallback(() => {
+    setLinkMode(true);
+    setLinkSourceId(null);
+    setLinkLabel("");
+    commands.log({ severity: "info", message: "Link mode: pick the source entity" });
+  }, [commands]);
+
+  const cancelLink = useCallback(() => {
+    setLinkMode(false);
+    setLinkSourceId(null);
+    setLinkLabel("");
+  }, []);
+
+  const pickLinkTarget = useCallback(
+    (entityId: string) => {
+      if (linkSourceId === null) {
+        setLinkSourceId(entityId);
+        commands.log({ severity: "info", message: "Link mode: pick the target entity" });
+        return;
+      }
+      if (linkSourceId === entityId) {
+        commands.log({ severity: "warning", message: "An entity cannot link to itself" });
+        return;
+      }
+      const label = linkLabel.trim() === "" ? "linked to" : linkLabel.trim();
+      void commands.addEdge(linkSourceId, entityId, label);
+      cancelLink();
+    },
+    [cancelLink, commands, linkLabel, linkSourceId],
+  );
+
+  /** A graph click completes link mode: first click is source, second is target. */
+  useEffect(() => {
+    if (!linkMode) {
+      return;
+    }
+    const entityId = state.selection.entityIds[0];
+    if (entityId === undefined || entityId === linkSourceId) {
+      return;
+    }
+    pickLinkTarget(entityId);
+  }, [linkMode, linkSourceId, pickLinkTarget, state.selection.entityIds]);
+
+  const deleteSelection = useCallback(() => {
+    const entityId = state.selection.entityIds[0];
+    const edgeId = state.selection.edgeIds[0];
+    if (entityId !== undefined) {
+      if (window.confirm("Delete this entity? Its incident edges and observations are removed too.")) {
+        void commands.deleteEntity(entityId);
+      }
+      return;
+    }
+    if (edgeId !== undefined && window.confirm("Delete this link?")) {
+      void commands.deleteEdge(edgeId);
+    }
+  }, [commands, state.selection]);
+
+  const investigationTitles = useMemo(
+    () => new Map(state.investigations.map((item) => [item.id, item.title])),
+    [state.investigations],
+  );
+
   const menus = useMemo<MenuDefinition[]>(
     () => [
       {
@@ -39,9 +113,58 @@ export function AppShell(): React.ReactElement {
         label: "File",
         items: [
           {
-            id: "file.reload",
-            label: "Reload backend status",
-            onSelect: () => void commands.refreshHealth(),
+            id: "file.new",
+            label: "New investigation",
+            onSelect: () => {
+              const title = window.prompt("Investigation title");
+              if (title !== null && title.trim() !== "") {
+                void commands.createInvestigation(title.trim());
+              }
+            },
+          },
+          {
+            id: "file.open",
+            label: "Open investigation",
+            onSelect: () => commands.togglePanel("palette"),
+          },
+          {
+            id: "file.rename",
+            label: "Rename investigation",
+            disabled: state.activeInvestigationId === null,
+            onSelect: () => {
+              const id = state.activeInvestigationId;
+              if (id === null) {
+                return;
+              }
+              const current = investigationTitles.get(id) ?? "";
+              const title = window.prompt("New title", current);
+              if (title !== null && title.trim() !== "") {
+                void commands.renameInvestigation(id, title.trim());
+              }
+            },
+          },
+          {
+            id: "file.delete",
+            label: "Delete investigation",
+            disabled: state.activeInvestigationId === null,
+            separatorBefore: true,
+            onSelect: () => {
+              const id = state.activeInvestigationId;
+              if (id === null) {
+                return;
+              }
+              const title = investigationTitles.get(id) ?? "this investigation";
+              if (window.confirm(`Delete investigation "${title}" and its whole graph?`)) {
+                void commands.deleteInvestigation(id);
+              }
+            },
+          },
+          {
+            id: "file.refresh",
+            label: "Refresh graph",
+            disabled: state.activeInvestigationId === null,
+            separatorBefore: true,
+            onSelect: () => void commands.refreshGraph(),
           },
         ],
       },
@@ -49,13 +172,21 @@ export function AppShell(): React.ReactElement {
         id: "edit",
         label: "Edit",
         items: [
+          { id: "edit.addEntity", label: "Add entity", onSelect: () => commands.togglePanel("palette") },
+          { id: "edit.addLink", label: "Add link", onSelect: startLink },
+          {
+            id: "edit.delete",
+            label: "Delete selection",
+            disabled: state.selection.entityIds.length === 0 && state.selection.edgeIds.length === 0,
+            onSelect: deleteSelection,
+          },
           {
             id: "edit.clearSelection",
             label: "Clear selection",
             disabled: state.selection.entityIds.length === 0 && state.selection.edgeIds.length === 0,
+            separatorBefore: true,
             onSelect: () => commands.select([], []),
           },
-          { id: "edit.clearLogs", label: "Clear client log", onSelect: commands.clearLogs },
         ],
       },
       {
@@ -111,7 +242,9 @@ export function AppShell(): React.ReactElement {
       {
         id: "tools",
         label: "Tools",
-        items: [{ id: "tools.plugins", label: "Refresh plugin registry", disabled: true }],
+        items: [
+          { id: "tools.plugins", label: "Refresh plugin registry", onSelect: () => void commands.refreshPlugins() },
+        ],
       },
       {
         id: "help",
@@ -129,14 +262,37 @@ export function AppShell(): React.ReactElement {
         ],
       },
     ],
-    [commands, graphCommand, state.layout, state.panels.inspector, state.panels.logs, state.panels.palette, state.selection],
+    [
+      commands,
+      deleteSelection,
+      graphCommand,
+      investigationTitles,
+      startLink,
+      state.activeInvestigationId,
+      state.layout,
+      state.panels.inspector,
+      state.panels.logs,
+      state.panels.palette,
+      state.selection,
+    ],
   );
 
   const toolbarActions = useMemo<ToolbarAction[]>(
     () => [
-      { id: "addEntity", label: "Add entity", icon: TOOLBAR_ICONS.addEntity, disabled: true, onSelect: () => {} },
-      { id: "addLink", label: "Add link", icon: TOOLBAR_ICONS.addLink, disabled: true, onSelect: () => {} },
-      { id: "delete", label: "Delete selection", icon: TOOLBAR_ICONS.delete, disabled: true, onSelect: () => {} },
+      {
+        id: "addEntity",
+        label: "Add entity",
+        icon: TOOLBAR_ICONS.addEntity,
+        onSelect: () => commands.togglePanel("palette"),
+      },
+      { id: "addLink", label: "Add link", icon: TOOLBAR_ICONS.addLink, onSelect: startLink },
+      {
+        id: "delete",
+        label: "Delete selection",
+        icon: TOOLBAR_ICONS.delete,
+        disabled: state.selection.entityIds.length === 0 && state.selection.edgeIds.length === 0,
+        onSelect: deleteSelection,
+      },
       { id: "zoomIn", label: "Zoom in", icon: TOOLBAR_ICONS.zoomIn, onSelect: () => graphCommand("zoomIn") },
       { id: "zoomOut", label: "Zoom out", icon: TOOLBAR_ICONS.zoomOut, onSelect: () => graphCommand("zoomOut") },
       { id: "fit", label: "Fit graph", icon: TOOLBAR_ICONS.fit, onSelect: () => graphCommand("fit") },
@@ -150,7 +306,13 @@ export function AppShell(): React.ReactElement {
           commands.setLayout(next ?? "grid");
         },
       },
-      { id: "filter", label: "Clear filter", icon: TOOLBAR_ICONS.filter, disabled: true, onSelect: () => {} },
+      {
+        id: "filter",
+        label: "Clear filter",
+        icon: TOOLBAR_ICONS.filter,
+        disabled: state.filter.typeId === null && state.filter.text === "",
+        onSelect: () => commands.setFilter(null, ""),
+      },
       {
         id: "logs",
         label: state.panels.logs ? "Hide logs" : "Show logs",
@@ -159,16 +321,85 @@ export function AppShell(): React.ReactElement {
       },
       { id: "settings", label: "Settings", icon: TOOLBAR_ICONS.settings, disabled: true, onSelect: () => {} },
     ],
-    [commands, graphCommand, state.layout, state.panels.logs],
+    [commands, deleteSelection, graphCommand, startLink, state.filter, state.layout, state.panels.logs, state.selection],
   );
+
+  const visibleEntities = useMemo(() => {
+    const text = state.filter.text.trim().toLowerCase();
+    return state.graph.entities.filter((entity) => {
+      if (state.filter.typeId !== null && entity.type !== state.filter.typeId) {
+        return false;
+      }
+      if (text === "") {
+        return true;
+      }
+      return entity.value.toLowerCase().includes(text) || entity.type.toLowerCase().includes(text);
+    });
+  }, [state.filter, state.graph.entities]);
+
+  const openInvestigation = useCallback((id: string) => void commands.openInvestigation(id), [commands]);
+  const createInvestigation = useCallback((title: string) => void commands.createInvestigation(title), [commands]);
+  const renameInvestigation = useCallback(
+    (id: string, title: string) => void commands.renameInvestigation(id, title),
+    [commands],
+  );
+  const deleteInvestigation = useCallback((id: string) => void commands.deleteInvestigation(id), [commands]);
+  const addEntity = useCallback(
+    (typeId: string, value: string) => void commands.addEntity(typeId, value),
+    [commands],
+  );
+  const deleteSelectedEntity = useCallback(
+    (id: string) => {
+      if (window.confirm("Delete this entity? Its incident edges and observations are removed too.")) {
+        void commands.deleteEntity(id);
+      }
+    },
+    [commands],
+  );
+  const selectEntity = useCallback((id: string) => commands.select([id], []), [commands]);
 
   return (
     <div className="shell">
       <MenuBar menus={menus} />
       <Toolbar actions={toolbarActions} />
       <div className="shell__workspace">
+        {state.panels.palette ? (
+          <aside className="shell__side shell__side--left" aria-label="Left panels">
+            <InvestigationPicker
+              investigations={state.investigations}
+              activeId={state.activeInvestigationId}
+              onOpen={openInvestigation}
+              onCreate={createInvestigation}
+              onRename={renameInvestigation}
+              onDelete={deleteInvestigation}
+            />
+            <EntityPalette entityTypes={state.entityTypes} onAdd={addEntity} />
+          </aside>
+        ) : null}
+
         <main className="shell__main">
+          {linkMode ? (
+            <div className="link-bar">
+              <label className="field">
+                Link label
+                <input
+                  type="text"
+                  value={linkLabel}
+                  placeholder="resolved to"
+                  onChange={(event) => setLinkLabel(event.target.value)}
+                />
+              </label>
+              <span className="link-bar__hint" role="status">
+                {linkSourceId === null ? "Pick the source entity" : "Pick the target entity"}
+              </span>
+              <button type="button" className="button" onClick={cancelLink}>
+                Cancel
+              </button>
+            </div>
+          ) : null}
+
           <GraphCanvas adapterRef={adapterRef} onContextMenu={setContextMenu} />
+
           {contextMenu !== null ? (
             <div
               className="context-menu"
@@ -180,14 +411,99 @@ export function AppShell(): React.ReactElement {
                 type="button"
                 role="menuitem"
                 className="context-menu__item"
-                onClick={() => setContextMenu(null)}
+                onClick={() => {
+                  setLinkMode(true);
+                  setLinkSourceId(contextMenu.entityId);
+                  setContextMenu(null);
+                  commands.log({ severity: "info", message: "Link mode: pick a target entity" });
+                }}
               >
-                Close menu
+                Link from here
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="context-menu__item"
+                onClick={() => {
+                  const id = contextMenu.entityId;
+                  setContextMenu(null);
+                  if (window.confirm("Delete this entity and its incident edges?")) {
+                    void commands.deleteEntity(id);
+                  }
+                }}
+              >
+                Delete entity
               </button>
             </div>
           ) : null}
         </main>
+
+        {state.panels.inspector ? (
+          <aside className="shell__side shell__side--right" aria-label="Right panels">
+            <Inspector
+              entity={selectedEntity}
+              observations={state.graph.observations}
+              runs={state.runs}
+              edges={state.graph.edges}
+              onDelete={deleteSelectedEntity}
+            />
+            <section className="panel" aria-label="Search results">
+              <header className="panel__header">
+                <h2 className="panel__title">Results</h2>
+              </header>
+              <div className="panel__body">
+                <label className="field">
+                  Filter by type
+                  <select
+                    value={state.filter.typeId ?? ""}
+                    onChange={(event) =>
+                      commands.setFilter(
+                        event.target.value === "" ? null : event.target.value,
+                        state.filter.text,
+                      )
+                    }
+                  >
+                    <option value="">All types</option>
+                    {state.entityTypes.map((type) => (
+                      <option key={type.type_id} value={type.type_id}>
+                        {type.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  Filter by text
+                  <input
+                    type="search"
+                    value={state.filter.text}
+                    placeholder="Value or type"
+                    onChange={(event) => commands.setFilter(state.filter.typeId, event.target.value)}
+                  />
+                </label>
+                <ol className="results">
+                  {visibleEntities.map((entity) => (
+                    <li key={entity.id}>
+                      <button
+                        type="button"
+                        className="results__item"
+                        aria-current={entity.id === selectedEntityId}
+                        onClick={() => selectEntity(entity.id)}
+                      >
+                        <span className="results__type">{entity.type}</span>
+                        <span className="results__value">{entity.value}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+                {visibleEntities.length === 0 ? (
+                  <p className="panel__empty">No entity matches the filter.</p>
+                ) : null}
+              </div>
+            </section>
+          </aside>
+        ) : null}
       </div>
+
       {state.panels.logs ? <LogDrawer logs={state.logs} onClear={commands.clearLogs} /> : null}
       <StatusBar state={state} onToggleLogs={() => commands.togglePanel("logs")} />
     </div>
