@@ -68,9 +68,7 @@ class Host(EntityDefinition):
     label = "Host"
     category = "Network"
     icon = "server"
-    property_specs = (
-        PropertySpec(key="asn", label="ASN", data_type="integer"),
-    )
+    property_specs = (PropertySpec(key="asn", label="ASN", data_type="integer"),)
 
     def normalize(self, value: str) -> str:
         return value.strip().lower()
@@ -174,6 +172,7 @@ PLUGIN = PluginDefinition(
     transforms=TRANSFORMS,
 )
 SETTING_ENV_PREFIX = "THREADLINE_SETTING_"
+MAX_ERROR_CHARS = 200
 
 
 def main(argv: list[str]) -> int:
@@ -188,20 +187,53 @@ def main(argv: list[str]) -> int:
 
 
 def run(transform_id: str | None) -> int:
+    secrets: list[str] = []
     try:
         request, requested_id = read_request(sys.stdin)
         transform = find_transform(transform_id or requested_id)
+        secrets = declared_secret_values(transform)
         result = transform.run(request, read_settings(transform))
         payload = json.dumps(encode_result(result), allow_nan=False)
     except PluginExecutionError as error:
-        sys.stderr.write(f"{error}\n")
+        sys.stderr.write(f"{one_line(redact(str(error), secrets))}\n")
         return 1
     except Exception as error:
-        sys.stderr.write(f"plugin failed: {type(error).__name__}\n")
+        detail = redact(f"{type(error).__name__}: {error}", secrets)
+        sys.stderr.write(f"plugin failed: {one_line(detail)}\n")
         return 1
     sys.stdout.write(payload)
     sys.stdout.write("\n")
     return 0
+
+
+def one_line(text: str) -> str:
+    """Return text as one line, capped, so a diagnostic stays readable."""
+
+    collapsed = " ".join(text.split())
+    if len(collapsed) > MAX_ERROR_CHARS:
+        collapsed = collapsed[: MAX_ERROR_CHARS - 1] + "…"
+    return collapsed
+
+
+def redact(text: str, secrets: list[str]) -> str:
+    """Remove secret values from text that leaves the plugin."""
+
+    for secret in secrets:
+        text = text.replace(secret, "[redacted]")
+    return text
+
+
+def declared_secret_values(transform: Transform) -> list[str]:
+    """Return the secret values this transform may hold, for redaction."""
+
+    values: list[str] = []
+    for setting in transform.settings:
+        if not setting.secret:
+            continue
+        value = os.environ.get(f"{SETTING_ENV_PREFIX}{setting.key.upper()}", "")
+        if value:
+            values.append(value)
+    return values
 
 
 def find_transform(transform_id: str | None) -> Transform:
@@ -219,10 +251,16 @@ def read_request(stream: Any) -> tuple[TransformRequest, str | None]:
     payload = json.load(stream)
     entity_payload = payload.get("entity", payload)
     properties = entity_payload.get("properties", {})
+    type_id = entity_payload.get("type_id")
+    value = entity_payload.get("value")
+    if not isinstance(type_id, str) or not type_id.strip():
+        raise PluginExecutionError("request entity needs a type id")
+    if not isinstance(value, str) or not value.strip():
+        raise PluginExecutionError("request entity needs a string value")
     entity = EntitySnapshot(
         ref="input",
-        type_id=str(entity_payload["type_id"]),
-        value=str(entity_payload["value"]),
+        type_id=type_id.strip(),
+        value=value.strip(),
         properties=properties,
     )
     requested_id = payload.get("transform_id")

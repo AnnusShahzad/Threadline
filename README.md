@@ -44,8 +44,8 @@ backend. Backend checks are `uv run pytest`, `uv run ruff check .` and `uv run m
   executable that speaks JSON over stdin and stdout.
 - An isolated runner with timeouts, concurrency limits, per-source rate limiting, and strict
   output validation. A failed or malformed transform commits nothing.
-- Six starter transforms over keyless sources (certificate transparency, DNS, RDAP) and one
-  keyed source (Shodan).
+- Six starter transforms: five keyless ones over certificate transparency, DNS, and RDAP,
+  plus one keyed source (Shodan).
 - API keys entered, changed, and removed inside the application. Keyed transforms stay disabled
   until a key exists, and key values never reach the browser, the database, or the logs.
 - A reproducible demonstration investigation, documented end to end in [docs/demo.md](docs/demo.md).
@@ -56,10 +56,11 @@ backend. Backend checks are `uv run pytest`, `uv run ruff check .` and `uv run m
 2. Add the entity you already know — a domain, IP address, email or username.
 3. Run a transform on it. The context menu offers the transforms that accept that entity type;
    those needing an API key stay disabled until the key is set in Settings.
-4. Read the graph. New entities land beside the seed, joined by edges labelled with the
-   transform that produced them, so every finding keeps its provenance.
+4. Read the graph. New entities land beside the seed, joined by edges that name the relation
+   between them, such as `has_subdomain` or `resolves_to`. Which transform produced a finding
+   is recorded separately as provenance, so relation and provenance never get confused.
 5. Pivot. Any result can be transformed in turn, which is how one domain becomes subdomains,
-   addresses, certificates, and registrants.
+   addresses, DNS records, and a registration record.
 6. Inspect or prune. Select a node to see its properties and where they came from; delete an
    expansion you do not want without disturbing the rest of the graph.
 

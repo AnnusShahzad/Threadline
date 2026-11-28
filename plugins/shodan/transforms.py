@@ -6,6 +6,7 @@ never reaches an error message, a log line, or a persisted property.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -25,6 +26,7 @@ SHODAN_HOST_URL = "https://api.shodan.io/shodan/host/{address}"
 USER_AGENT = "Threadline/0.1 (local OSINT tool)"
 MAX_SERVICES = 50
 MAX_REQUEST_SECONDS = 20
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
 class NetworkService(EntityDefinition):
@@ -70,7 +72,7 @@ class IpToShodanServices(Transform):
         edges: list[EdgeDraft] = []
         seen: set[str] = set()
         for port, details in self._open_ports(payload):
-            value = f"{address}:{port}"
+            value = _service_value(address, port)
             if value in seen:
                 continue
             seen.add(value)
@@ -134,31 +136,49 @@ class IpToShodanServices(Transform):
         except ModuleNotFoundError as error:  # pragma: no cover - depends on host env
             raise PluginExecutionError("httpx is required for HTTP sources") from error
         try:
-            with httpx.Client(
-                timeout=MAX_REQUEST_SECONDS,
-                headers={"User-Agent": USER_AGENT},
-                follow_redirects=True,
-            ) as client:
-                response = client.get(
+            with (
+                httpx.Client(
+                    timeout=MAX_REQUEST_SECONDS,
+                    headers={"User-Agent": USER_AGENT},
+                    follow_redirects=True,
+                ) as client,
+                client.stream(
+                    "GET",
                     SHODAN_HOST_URL.format(address=address),
                     params={"key": api_key},
-                )
-                response.raise_for_status()
-                payload = response.json()
-        except httpx.HTTPStatusError as error:
-            status = error.response.status_code
-            if status in (401, 403):
-                raise PluginExecutionError("Shodan rejected the API key") from None
-            if status == 429:
-                raise PluginExecutionError("Shodan rate limit reached; try again later") from None
-            raise PluginExecutionError(f"Shodan answered with HTTP {status}") from None
+                ) as response,
+            ):
+                status = response.status_code
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_RESPONSE_BYTES:
+                        raise PluginExecutionError(
+                            f"Shodan returned more than {MAX_RESPONSE_BYTES} bytes"
+                        )
         except httpx.HTTPError:
             raise PluginExecutionError("Shodan could not be reached") from None
+        if status in (401, 403):
+            raise PluginExecutionError("Shodan rejected the API key")
+        if status == 429:
+            raise PluginExecutionError("Shodan rate limit reached; try again later")
+        if status >= 400:
+            raise PluginExecutionError(f"Shodan answered with HTTP {status}")
+        try:
+            payload = json.loads(bytes(body))
         except ValueError:
             raise PluginExecutionError("Shodan returned malformed JSON") from None
         if not isinstance(payload, dict):
             raise PluginExecutionError("Shodan returned an unexpected payload")
         return payload
+
+
+def _service_value(address: str, port: int) -> str:
+    """Return one service value, bracketing an IPv6 address."""
+
+    if ":" in address:
+        return f"[{address}]:{port}"
+    return f"{address}:{port}"
 
 
 ENTITIES = (NetworkService(),)

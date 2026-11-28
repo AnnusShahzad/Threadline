@@ -34,6 +34,7 @@ PLUGIN = PluginDefinition(
 )
 SETTING_ENV_PREFIX = "THREADLINE_SETTING_"
 INPUT_REF = "input"
+MAX_ERROR_CHARS = 200
 
 
 def main(argv: list[str]) -> int:
@@ -60,14 +61,24 @@ def run(transform_id: str | None) -> int:
         result = transform.run(request, read_settings(transform))
         payload = json.dumps(encode_result(result), allow_nan=False)
     except PluginExecutionError as error:
-        sys.stderr.write(f"{redact(str(error), secrets)}\n")
+        sys.stderr.write(f"{one_line(redact(str(error), secrets))}\n")
         return 1
     except Exception as error:
-        sys.stderr.write(f"plugin failed: {redact(f'{type(error).__name__}: {error}', secrets)}\n")
+        detail = redact(f"{type(error).__name__}: {error}", secrets)
+        sys.stderr.write(f"plugin failed: {one_line(detail)}\n")
         return 1
     sys.stdout.write(payload)
     sys.stdout.write("\n")
     return 0
+
+
+def one_line(text: str) -> str:
+    """Return text as one line, capped, so a diagnostic stays readable."""
+
+    collapsed = " ".join(text.split())
+    if len(collapsed) > MAX_ERROR_CHARS:
+        collapsed = collapsed[: MAX_ERROR_CHARS - 1] + "…"
+    return collapsed
 
 
 def find_transform(transform_id: str | None) -> Transform:
@@ -98,15 +109,17 @@ def read_request(stream: Any) -> tuple[TransformRequest, str | None]:
     properties = entity_payload.get("properties", {})
     if not isinstance(properties, dict):
         raise PluginExecutionError("request entity properties must be a JSON object")
-    type_id = str(entity_payload.get("type_id", ""))
-    value = str(entity_payload.get("value", ""))
-    if not type_id or not value:
-        raise PluginExecutionError("request entity needs a type id and a value")
+    type_id = entity_payload.get("type_id")
+    value = entity_payload.get("value")
+    if not isinstance(type_id, str) or not type_id.strip():
+        raise PluginExecutionError("request entity needs a type id")
+    if not isinstance(value, str) or not value.strip():
+        raise PluginExecutionError("request entity needs a string value")
     requested_id = payload.get("transform_id")
     entity = EntitySnapshot(
         ref=INPUT_REF,
-        type_id=type_id,
-        value=value,
+        type_id=type_id.strip(),
+        value=value.strip(),
         properties=properties,
     )
     return TransformRequest(entity=entity), requested_id if isinstance(requested_id, str) else None

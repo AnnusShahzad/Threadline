@@ -14,11 +14,11 @@ the steps and compare against your own results.
 - The project dependencies installed with `uv sync`.
 - A browser, for the client.
 
-The keyless transforms need `dnspython` and `httpx` at runtime. Install them if
-they are missing:
+The plugin sources call `dnspython` and `httpx` at runtime, and both are
+project dependencies, so `uv sync` installs them:
 
 ```bash
-uv pip install dnspython httpx
+uv sync
 ```
 
 Start the backend and the client:
@@ -28,7 +28,9 @@ uv run uvicorn threadline.main:app --port 8000
 cd client && npm install && npm run dev
 ```
 
-Open the client at `http://127.0.0.1:5173`.
+The Vite dev server serves the canvas at `http://127.0.0.1:5173/app/`. The
+built client is served by the backend at `http://127.0.0.1:8000/app/`, and the
+landing page stays at `http://127.0.0.1:8000/`.
 
 ## 1. Create an investigation
 
@@ -87,14 +89,17 @@ from a single-source claim.
 
 ## 6. Check what you found
 
-- The domain node carries the edge label of each transform that ran on it, so
-  provenance is visible in the canvas itself.
+- Each edge names the relation it stands for, such as `has_subdomain` or
+  `resolves_to`. Which transform produced a finding is recorded separately as
+  provenance in the inspector.
 - A subdomain that has no address is a certificate-log artefact, not a live
   host. The IP pivot, not the certificate log, tells you which hosts answer.
 - The RDAP record names the registrar and the registry handle. Nameservers in
   that record often match the NS records the DNS pivot returned.
-- The run history lists every attempt, including the ones that failed. A
-  failed run keeps the graph unchanged.
+- The database keeps every run, including the failed ones, and a failed run
+  leaves the graph unchanged. The status panel shows the runs of the current
+  client session: the runs that are active now and the ones this session has
+  watched finish.
 
 ## 7. Verify without the client
 

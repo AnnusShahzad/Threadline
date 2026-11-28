@@ -78,7 +78,8 @@ sequenceDiagram
     P-->>R: one result JSON object on stdout
     R->>R: validate refs, types, properties, limits
     R-->>S: TransformResult
-    S->>D: one transaction: upsert graph, write observations, mark run
+    S->>D: one transaction: upsert graph, write observations
+    S->>D: after commit, mark run succeeded
     C->>A: poll run state
     A-->>C: succeeded or failed with counts
 ```
@@ -89,10 +90,11 @@ the terminal state, so a browser disconnect never cancels a run.
 ## Transactions and atomicity
 
 A transform result becomes graph data in exactly one transaction. The service
-upserts canonical entities and edges, writes the run observations, and marks the
-run succeeded before the transaction closes. If any step fails, the transaction
-rolls back and the run is marked failed. A failed, timed-out, oversized, or
-malformed transform therefore writes nothing at all.
+upserts canonical entities and edges and writes the run observations in the same
+transaction, so graph rows and observations always agree. The run's success
+status is updated after that transaction commits. If any step inside the
+transaction fails, it rolls back and the run is marked failed. A failed,
+timed-out, oversized, or malformed transform therefore writes nothing at all.
 
 Canonical identity is `(investigation, type, value)` for entities and
 `(source, target, label)` for edges. Re-running the same transform on the same

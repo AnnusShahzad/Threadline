@@ -7,9 +7,11 @@ source cannot flood the graph.
 from __future__ import annotations
 
 import ipaddress
+import json
 import time
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import quote
 
 from threadline_sdk import (
     EdgeDraft,
@@ -29,11 +31,17 @@ MAX_SUBDOMAINS = 200
 MAX_RECORDS_PER_TYPE = 50
 MAX_ADDRESSES = 50
 MAX_REQUEST_SECONDS = 12
-CRTSH_BUDGET_SECONDS = 27
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+CRTSH_BUDGET_SECONDS = 24
+DNS_BUDGET_SECONDS = 18
+DNS_QUERY_CAP_SECONDS = 6
+DNS_ATTEMPT_SECONDS = 3
+RDAP_BUDGET_SECONDS = 20
 DNS_INTERVAL_SECONDS = 0.25
 RDAP_INTERVAL_SECONDS = 1.0
 RETRY_SECONDS = 3.0
-MIN_RETRY_SECONDS = 8.0
+MAX_RETRY_SECONDS = 10.0
+MIN_RETRY_SECONDS = 5.0
 TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504})
 
 
@@ -41,7 +49,7 @@ class RegistrationRecord(EntityDefinition):
     """RDAP registration summary of one domain."""
 
     type_id = "registration_record"
-    label = "Registration Record"
+    label = "RegistrationRecord"
     category = "Network"
     icon = "file-text"
     property_specs = (
@@ -95,13 +103,15 @@ def _get_json(
     url: str,
     params: Mapping[str, str],
     service: str,
+    deadline: float,
     pacer: _Pacer | None = None,
-    budget: float = MAX_REQUEST_SECONDS,
+    max_bytes: int = MAX_RESPONSE_BYTES,
 ) -> Any:
     """Return decoded JSON, or fail with a message that names no secret.
 
-    One retry covers a transient overload. Both attempts share one budget, so
-    a slow source cannot outlast the transform timeout.
+    The body is read through a byte cap, so a source cannot make the plugin
+    buffer an unbounded answer. One retry covers a transient overload; the
+    retry waits no longer than the remaining deadline allows.
     """
 
     try:
@@ -110,29 +120,65 @@ def _get_json(
         raise PluginExecutionError("httpx is required for HTTP sources") from error
     if pacer is not None:
         pacer.wait()
-    deadline = time.monotonic() + budget
     try:
         with httpx.Client(
-            timeout=budget,
+            timeout=MAX_REQUEST_SECONDS,
             headers={"User-Agent": USER_AGENT},
             follow_redirects=True,
         ) as client:
-            response = client.get(url, params=dict(params))
-            if response.status_code in TRANSIENT_STATUSES:
-                remaining = deadline - time.monotonic()
-                if remaining > MIN_RETRY_SECONDS:
-                    time.sleep(RETRY_SECONDS)
-                    response = client.get(url, params=dict(params), timeout=remaining)
-            response.raise_for_status()
-            return response.json()
-    except httpx.HTTPStatusError as error:
-        raise PluginExecutionError(
-            f"{service} answered with HTTP {error.response.status_code}"
-        ) from None
+            status, body, retry_after = _fetch(client, url, params, service, deadline, max_bytes)
+            if status in TRANSIENT_STATUSES:
+                delay = _retry_delay(retry_after)
+                if deadline - time.monotonic() - delay <= MIN_RETRY_SECONDS:
+                    raise PluginExecutionError(f"{service} answered with HTTP {status}")
+                time.sleep(delay)
+                status, body, _ = _fetch(client, url, params, service, deadline, max_bytes)
+            if status >= 400:
+                raise PluginExecutionError(f"{service} answered with HTTP {status}")
     except httpx.HTTPError:
         raise PluginExecutionError(f"{service} could not be reached") from None
+    try:
+        return json.loads(body)
     except ValueError:
         raise PluginExecutionError(f"{service} returned malformed JSON") from None
+
+
+def _fetch(
+    client: Any,
+    url: str,
+    params: Mapping[str, str],
+    service: str,
+    deadline: float,
+    max_bytes: int,
+) -> tuple[int, bytes, str | None]:
+    """Return one status, body, and Retry-After header, reading through a byte cap."""
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise PluginExecutionError("the source request ran out of time")
+    with client.stream("GET", url, params=dict(params), timeout=remaining) as response:
+        status = response.status_code
+        retry_after = response.headers.get("Retry-After")
+        body = bytearray()
+        for chunk in response.iter_bytes():
+            body.extend(chunk)
+            if len(body) > max_bytes:
+                raise PluginExecutionError(f"{service} returned more than {max_bytes} bytes")
+        return status, bytes(body), retry_after
+
+
+def _retry_delay(retry_after: str | None) -> float:
+    """Return the wait a Retry-After header asks for, bounded."""
+
+    if retry_after is None:
+        return RETRY_SECONDS
+    try:
+        delay = float(retry_after.strip())
+    except ValueError:
+        return RETRY_SECONDS
+    if delay < 0:
+        return RETRY_SECONDS
+    return min(delay, MAX_RETRY_SECONDS)
 
 
 def _resolver() -> Any:
@@ -143,18 +189,27 @@ def _resolver() -> Any:
     except ModuleNotFoundError as error:  # pragma: no cover - depends on host env
         raise PluginExecutionError("dnspython is required for DNS transforms") from error
     resolver = dns.resolver.Resolver()
-    resolver.timeout = 5.0
-    resolver.lifetime = 10.0
+    resolver.timeout = DNS_ATTEMPT_SECONDS
+    resolver.lifetime = DNS_QUERY_CAP_SECONDS
     return resolver
 
 
-def _resolve(resolver: Any, name: str, record_type: str, pacer: _Pacer) -> Any:
-    """Return one DNS answer set, treating an absent name as no records."""
+def _resolve(resolver: Any, name: str, record_type: str, pacer: _Pacer, deadline: float) -> Any:
+    """Return one DNS answer set, treating an absent name as no records.
+
+    The query lifetime follows the time left in the transform budget, so a slow
+    resolver fails inside the plugin instead of being killed by the runner.
+    """
 
     import dns.exception
     import dns.resolver
 
     pacer.wait()
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise PluginExecutionError(f"the DNS query for {record_type} records ran out of time")
+    resolver.lifetime = min(DNS_QUERY_CAP_SECONDS, remaining)
+    resolver.timeout = min(DNS_ATTEMPT_SECONDS, resolver.lifetime)
     try:
         return resolver.resolve(name, record_type)
     except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer, dns.resolver.NoNameservers):
@@ -198,10 +253,10 @@ def _reverse_name(address: str) -> str:
     return str(dns.reversename.from_address(address))
 
 
-def _rdap_base(tld: str, pacer: _Pacer) -> str | None:
+def _rdap_base(tld: str, pacer: _Pacer, deadline: float) -> str | None:
     """Return the RDAP server that serves one top-level domain."""
 
-    bootstrap = _get_json(RDAP_BOOTSTRAP_URL, {}, "the RDAP bootstrap registry", pacer)
+    bootstrap = _get_json(RDAP_BOOTSTRAP_URL, {}, "the RDAP bootstrap registry", deadline, pacer)
     if not isinstance(bootstrap, dict):
         raise PluginExecutionError("the RDAP bootstrap registry returned an unexpected payload")
     for service in bootstrap.get("services", []):
@@ -251,13 +306,33 @@ def _rdap_nameservers(payload: dict[str, Any]) -> str:
     """Return the name servers the RDAP server reports."""
 
     names: list[str] = []
-    for server in payload.get("nameservers", []):
+    servers = payload.get("nameservers")
+    if not isinstance(servers, list):
+        return ""
+    for server in servers:
         if not isinstance(server, dict):
             continue
         name = server.get("ldhName")
         if isinstance(name, str) and name:
             names.append(name.lower())
     return ", ".join(sorted(set(names)))
+
+
+def _rdap_handle(payload: dict[str, Any]) -> str:
+    """Return the registry handle, when the server reports one."""
+
+    handle = payload.get("handle")
+    return handle.strip() if isinstance(handle, str) else ""
+
+
+def _rdap_status(payload: dict[str, Any]) -> str:
+    """Return the registration status, when the server reports one."""
+
+    status = payload.get("status")
+    if not isinstance(status, list):
+        return ""
+    values = [item.strip() for item in status if isinstance(item, str) and item.strip()]
+    return ", ".join(values)
 
 
 class DomainToSubdomains(Transform):
@@ -278,7 +353,7 @@ class DomainToSubdomains(Transform):
             CRTSH_URL,
             {"q": f"%.{domain}", "output": "json"},
             "crt.sh",
-            budget=CRTSH_BUDGET_SECONDS,
+            time.monotonic() + CRTSH_BUDGET_SECONDS,
         )
         if not isinstance(entries, list):
             raise PluginExecutionError("crt.sh returned an unexpected payload")
@@ -329,11 +404,12 @@ class DomainToDnsRecords(Transform):
         domain = _normalize_domain(request.entity.value)
         resolver = _resolver()
         pacer = _Pacer(DNS_INTERVAL_SECONDS)
+        deadline = time.monotonic() + DNS_BUDGET_SECONDS
         entities: list[EntityDraft] = []
         edges: list[EdgeDraft] = []
         seen: set[str] = set()
         for record_type, read_value in _DNS_READERS.items():
-            answer = _resolve(resolver, domain, record_type, pacer)
+            answer = _resolve(resolver, domain, record_type, pacer, deadline)
             if answer is None:
                 continue
             ttl = getattr(answer.rrset, "ttl", None)
@@ -386,10 +462,11 @@ class DomainToIpAddresses(Transform):
         domain = _normalize_domain(request.entity.value)
         resolver = _resolver()
         pacer = _Pacer(DNS_INTERVAL_SECONDS)
+        deadline = time.monotonic() + DNS_BUDGET_SECONDS
         entities: list[EntityDraft] = []
         edges: list[EdgeDraft] = []
         for record_type, type_id in (("A", "ipv4_address"), ("AAAA", "ipv6_address")):
-            answer = _resolve(resolver, domain, record_type, pacer)
+            answer = _resolve(resolver, domain, record_type, pacer, deadline)
             if answer is None:
                 continue
             seen: set[str] = set()
@@ -430,16 +507,19 @@ class IpToReverseDns(Transform):
             pointer = _reverse_name(address)
         except ValueError:
             raise PluginExecutionError(f"{address} is not an IP address") from None
-        answer = _resolve(_resolver(), pointer, "PTR", _Pacer(DNS_INTERVAL_SECONDS))
+        deadline = time.monotonic() + DNS_BUDGET_SECONDS
+        answer = _resolve(_resolver(), pointer, "PTR", _Pacer(DNS_INTERVAL_SECONDS), deadline)
         if answer is None:
             return TransformResult()
         ttl = getattr(answer.rrset, "ttl", None)
         entities: list[EntityDraft] = []
         edges: list[EdgeDraft] = []
+        seen: set[str] = set()
         for rdata in answer:
             hostname = str(rdata.target).rstrip(".").lower()
-            if not hostname:
+            if not hostname or hostname in seen:
                 continue
+            seen.add(hostname)
             properties: dict[str, Any] = {"record_type": "PTR", "value": hostname}
             if isinstance(ttl, int) and ttl > 0:
                 properties["ttl"] = ttl
@@ -478,18 +558,19 @@ class DomainToRdapRegistration(Transform):
         domain = _normalize_domain(request.entity.value)
         tld = domain.rsplit(".", 1)[-1]
         pacer = _Pacer(RDAP_INTERVAL_SECONDS)
-        base = _rdap_base(tld, pacer)
+        deadline = time.monotonic() + RDAP_BUDGET_SECONDS
+        base = _rdap_base(tld, pacer, deadline)
         if base is None:
             raise PluginExecutionError(f"no RDAP service is published for .{tld}")
-        url = f"{base.rstrip('/')}/domain/{domain}"
-        payload = _get_json(url, {}, "RDAP", pacer)
+        url = f"{base.rstrip('/')}/domain/{quote(domain, safe='')}"
+        payload = _get_json(url, {}, "RDAP", deadline, pacer)
         if not isinstance(payload, dict):
             raise PluginExecutionError("RDAP returned an unexpected payload")
 
         properties = {
             "registrar": _rdap_registrar(payload),
-            "handle": str(payload.get("handle", "")),
-            "status": ", ".join(str(item) for item in payload.get("status", [])),
+            "handle": _rdap_handle(payload),
+            "status": _rdap_status(payload),
             "nameservers": _rdap_nameservers(payload),
             "source_url": url,
         }
