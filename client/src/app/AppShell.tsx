@@ -8,12 +8,16 @@ import { GraphCanvas, type ContextMenuTarget } from "../graph/GraphCanvas";
 import { EntityPalette } from "../panels/EntityPalette";
 import { Inspector } from "../panels/Inspector";
 import { InvestigationPicker } from "../panels/InvestigationPicker";
+import { RunStatus } from "../panels/RunStatus";
+import { SettingsDialog } from "../panels/SettingsDialog";
+import { applicableTransforms, TransformMenu } from "../panels/TransformMenu";
 import { useApp } from "../state/AppContext";
 import type { LayoutName } from "../state/appState";
 
 export function AppShell(): React.ReactElement {
   const { state, commands } = useApp();
   const adapterRef = useRef<GraphAdapter | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
   const [linkMode, setLinkMode] = useState(false);
   const [linkSourceId, setLinkSourceId] = useState<string | null>(null);
@@ -24,6 +28,7 @@ export function AppShell(): React.ReactElement {
     () => state.graph.entities.find((entity) => entity.id === selectedEntityId),
     [selectedEntityId, state.graph.entities],
   );
+  const selectedTypeId = selectedEntity?.type;
 
   const graphCommand = useCallback(
     (command: "zoomIn" | "zoomOut" | "fit" | "reset") => {
@@ -100,6 +105,38 @@ export function AppShell(): React.ReactElement {
       void commands.deleteEdge(edgeId);
     }
   }, [commands, state.selection]);
+
+  const runTransform = useCallback(
+    (transformId: string, entityId: string) => {
+      void commands.startTransform(transformId, entityId);
+    },
+    [commands],
+  );
+
+  /** Run one transform, or every applicable transform one after another. */
+  const runTransforms = useCallback(
+    (all: boolean) => {
+      if (selectedEntity === undefined) {
+        return;
+      }
+      const candidates = applicableTransforms(state.plugins, selectedEntity.type).filter(
+        (item) => item.missingSettings.length === 0 && item.plugin.enabled,
+      );
+      const queue = candidates.map((item) => item.transform.transform_id);
+      const ordered = all ? queue : queue.slice(0, 1);
+      const runNext = (index: number): void => {
+        const transformId = ordered[index];
+        if (transformId === undefined) {
+          return;
+        }
+        void commands.startTransform(transformId, selectedEntity.id).then(() => {
+          runNext(index + 1);
+        });
+      };
+      runNext(0);
+    },
+    [commands, selectedEntity, state.plugins],
+  );
 
   const investigationTitles = useMemo(
     () => new Map(state.investigations.map((item) => [item.id, item.title])),
@@ -237,13 +274,37 @@ export function AppShell(): React.ReactElement {
       {
         id: "transform",
         label: "Transform",
-        items: [{ id: "transform.run", label: "Run transform", disabled: true }],
+        items: [
+          {
+            id: "transform.run",
+            label: "Run transform",
+            disabled: selectedEntity === undefined,
+            onSelect: () => runTransforms(false),
+          },
+          {
+            id: "transform.runAll",
+            label: "Run all applicable",
+            disabled: selectedEntity === undefined,
+            onSelect: () => runTransforms(true),
+          },
+          {
+            id: "transform.settings",
+            label: "Settings",
+            separatorBefore: true,
+            onSelect: () => setSettingsOpen(true),
+          },
+        ],
       },
       {
         id: "tools",
         label: "Tools",
         items: [
-          { id: "tools.plugins", label: "Refresh plugin registry", onSelect: () => void commands.refreshPlugins() },
+          {
+            id: "tools.plugins",
+            label: "Refresh plugin registry",
+            onSelect: () => void commands.refreshPlugins(),
+          },
+          { id: "tools.settings", label: "Plugin settings", onSelect: () => setSettingsOpen(true) },
         ],
       },
       {
@@ -259,6 +320,15 @@ export function AppShell(): React.ReactElement {
                 message: "Menu bar: arrow keys move, Enter runs a command, Escape closes the menu.",
               }),
           },
+          {
+            id: "help.plugins",
+            label: "Plugin registry",
+            onSelect: () =>
+              commands.log({
+                severity: "info",
+                message: `Plugin registry holds ${state.plugins.length} plugin folders.`,
+              }),
+          },
         ],
       },
     ],
@@ -267,12 +337,15 @@ export function AppShell(): React.ReactElement {
       deleteSelection,
       graphCommand,
       investigationTitles,
+      runTransforms,
+      selectedEntity,
       startLink,
       state.activeInvestigationId,
       state.layout,
       state.panels.inspector,
       state.panels.logs,
       state.panels.palette,
+      state.plugins.length,
       state.selection,
     ],
   );
@@ -319,7 +392,7 @@ export function AppShell(): React.ReactElement {
         icon: TOOLBAR_ICONS.logs,
         onSelect: () => commands.togglePanel("logs"),
       },
-      { id: "settings", label: "Settings", icon: TOOLBAR_ICONS.settings, disabled: true, onSelect: () => {} },
+      { id: "settings", label: "Settings", icon: TOOLBAR_ICONS.settings, onSelect: () => setSettingsOpen(true) },
     ],
     [commands, deleteSelection, graphCommand, startLink, state.filter, state.layout, state.panels.logs, state.selection],
   );
@@ -336,6 +409,11 @@ export function AppShell(): React.ReactElement {
       return entity.value.toLowerCase().includes(text) || entity.type.toLowerCase().includes(text);
     });
   }, [state.filter, state.graph.entities]);
+
+  const contextTransforms = useMemo(
+    () => applicableTransforms(state.plugins, selectedTypeId),
+    [selectedTypeId, state.plugins],
+  );
 
   const openInvestigation = useCallback((id: string) => void commands.openInvestigation(id), [commands]);
   const createInvestigation = useCallback((title: string) => void commands.createInvestigation(title), [commands]);
@@ -406,7 +484,32 @@ export function AppShell(): React.ReactElement {
               role="menu"
               aria-label="Entity actions"
               style={{ left: `${contextMenu.clientX}px`, top: `${contextMenu.clientY}px` }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setContextMenu(null);
+                }
+              }}
             >
+              {contextTransforms.length === 0 ? (
+                <p className="context-menu__empty">No transform for this type.</p>
+              ) : (
+                contextTransforms.map(({ plugin, transform, missingSettings }) => (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    key={`${plugin.id}.${transform.transform_id}`}
+                    className="context-menu__item"
+                    disabled={missingSettings.length > 0 || plugin.enabled === false}
+                    onClick={() => {
+                      setContextMenu(null);
+                      runTransform(transform.transform_id, contextMenu.entityId);
+                    }}
+                  >
+                    {transform.label}
+                    {missingSettings.length > 0 ? " (needs key)" : ""}
+                  </button>
+                ))
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -447,6 +550,29 @@ export function AppShell(): React.ReactElement {
               edges={state.graph.edges}
               onDelete={deleteSelectedEntity}
             />
+            <section className="panel" aria-label="Transforms">
+              <header className="panel__header">
+                <h2 className="panel__title">Transforms</h2>
+              </header>
+              <div className="panel__body">
+                <TransformMenu
+                  plugins={state.plugins}
+                  entityTypeId={selectedTypeId}
+                  entityId={selectedEntityId}
+                  onRun={runTransform}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                  disabled={state.activeInvestigationId === null}
+                />
+              </div>
+            </section>
+            <section className="panel" aria-label="Runs">
+              <header className="panel__header">
+                <h2 className="panel__title">Runs</h2>
+              </header>
+              <div className="panel__body">
+                <RunStatus runs={state.runs} />
+              </div>
+            </section>
             <section className="panel" aria-label="Search results">
               <header className="panel__header">
                 <h2 className="panel__title">Results</h2>
@@ -506,6 +632,18 @@ export function AppShell(): React.ReactElement {
 
       {state.panels.logs ? <LogDrawer logs={state.logs} onClear={commands.clearLogs} /> : null}
       <StatusBar state={state} onToggleLogs={() => commands.togglePanel("logs")} />
+
+      <SettingsDialog
+        open={settingsOpen}
+        plugins={state.plugins}
+        settings={state.settings.items}
+        available={state.settings.available}
+        error={state.settings.error}
+        onClose={() => setSettingsOpen(false)}
+        onPut={(id, value) => void commands.putSetting(id, value)}
+        onDelete={(id) => void commands.deleteSetting(id)}
+        onRefresh={() => void commands.refreshSettings()}
+      />
     </div>
   );
 }
