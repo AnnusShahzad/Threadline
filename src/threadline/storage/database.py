@@ -22,23 +22,41 @@ PRAGMAS = (
 )
 
 
+class NestedTransactionError(RuntimeError):
+    """A repository tried to nest a read or transaction inside an open transaction."""
+
+
 class Database:
     """Hold one connection and serialize every write transaction."""
 
     def __init__(self, connection: aiosqlite.Connection) -> None:
         self.connection = connection
         self.write_lock = asyncio.Lock()
+        self._transaction_owner: asyncio.Task[object] | None = None
 
     @asynccontextmanager
     async def read(self) -> AsyncIterator[aiosqlite.Connection]:
-        """Wait for any write transaction, then yield the connection."""
+        """Wait for any write transaction, then yield the connection.
+
+        The same task that owns an open transaction cannot open a read here: the write
+        lock is not reentrant, so the read would wait forever. The nested call fails
+        immediately instead.
+        """
+        self._reject_nested("read")
         async with self.write_lock:
             yield self.connection
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
-        """Own one immediate transaction under the shared write lock."""
+        """Own one immediate transaction under the shared write lock.
+
+        The same task that owns an open transaction cannot open another one: the write
+        lock is not reentrant, so the nested call would wait forever. The nested call
+        fails immediately instead.
+        """
+        self._reject_nested("transaction")
         async with self.write_lock:
+            self._transaction_owner = asyncio.current_task()
             try:
                 await self.connection.execute("BEGIN IMMEDIATE")
                 yield self.connection
@@ -46,6 +64,16 @@ class Database:
             except BaseException:
                 await self.connection.rollback()
                 raise
+            finally:
+                self._transaction_owner = None
+
+    def _reject_nested(self, operation: str) -> None:
+        owner = self._transaction_owner
+        if owner is not None and owner is asyncio.current_task():
+            raise NestedTransactionError(
+                f"{operation}() cannot run inside an open transaction on the same task; "
+                "use the connection of the active transaction instead"
+            )
 
     async def close(self) -> None:
         """Close the underlying connection."""

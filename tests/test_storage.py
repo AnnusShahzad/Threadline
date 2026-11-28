@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import aiosqlite
 import pytest
 
 from threadline.config import Paths
-from threadline.storage.database import MIGRATIONS_DIR, open_database
+from threadline.storage.database import MIGRATIONS_DIR, NestedTransactionError, open_database
 from threadline.storage.migrations import MigrationError, apply_migrations
 
 
@@ -60,6 +61,21 @@ async def test_reapplying_migrations_leaves_the_version_alone(paths: Paths) -> N
         assert await _pragma_value(connection, "PRAGMA user_version") == 2
     finally:
         await connection.close()
+
+
+async def test_nested_read_inside_transaction_fails_without_hanging(paths: Paths) -> None:
+    paths.ensure_directories()
+    database = await open_database(paths.database_file)
+
+    async def nested_read() -> None:
+        async with database.transaction(), database.read():
+            pass
+
+    try:
+        with pytest.raises(NestedTransactionError, match="same task"):
+            await asyncio.wait_for(nested_read(), timeout=5)
+    finally:
+        await database.close()
 
 
 async def test_misnamed_migration_is_rejected(tmp_path: Path) -> None:
