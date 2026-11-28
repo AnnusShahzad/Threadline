@@ -158,7 +158,11 @@ def redact(text: str, secrets: list[str]) -> str:
 
 
 def encode_result(result: TransformResult) -> dict[str, Any]:
-    """Return one JSON object the runner can validate."""
+    """Return one JSON object the runner can validate.
+
+    The SDK holds no serializer for the wire shape, and a plugin folder must
+    stay self-contained, so each plugin keeps its own copy of this encoding.
+    """
 
     return {
         "entities": [encode_entity(entity) for entity in result.entities],
