@@ -73,10 +73,11 @@ export function GraphCanvas({
     const highlighted = new Set(state.highlightedEntityIds);
     const entities = state.graph.entities.map((entity) => {
       const type = typeById.get(entity.type);
+      const colour = colourForCategory(type?.category ?? "");
       return {
         entity,
-        iconUrl: iconDataUrl(entity.type, type?.icon),
-        colour: colourForCategory(type?.category ?? ""),
+        iconUrl: iconDataUrl(entity.type, type?.icon, colour),
+        colour,
         dimmed: filtering && !matchingIds.has(entity.id),
         highlighted: highlighted.has(entity.id),
       };

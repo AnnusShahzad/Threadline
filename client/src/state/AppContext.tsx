@@ -40,6 +40,7 @@ export type AppCommands = {
   startTransform(transformId: string, entityId: string): Promise<void>;
   setLayout(layout: LayoutName): void;
   togglePanel(panel: PanelName): void;
+  showPanel(panel: PanelName): void;
   setFilter(typeId: string | null, text: string): void;
   select(entityIds: string[], edgeIds: string[]): void;
   clearLogs(): void;
@@ -230,12 +231,15 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
 
   const refreshPlugins = useCallback(async () => {
     try {
-      const registry = await api.listPlugins();
+      const registry = await api.refreshPlugins();
       dispatch({ kind: "plugins/set", plugins: registry.plugins });
       dispatch({ kind: "entityTypes/set", entityTypes: registry.entity_types });
-      log({ severity: "success", message: `Loaded ${registry.plugins.length} plugins` });
+      log({
+        severity: "success",
+        message: `Rescanned plugin folders: ${registry.plugins.length} plugins`,
+      });
     } catch (error) {
-      fail("Loading plugins", error);
+      fail("Refreshing plugins", error);
     }
   }, [fail, log]);
 
@@ -311,6 +315,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
           log({
             severity: "error",
             message: `Transform ${transformId} failed: ${run.error_message ?? run.error_code ?? "unknown error"}`,
+            pluginId: run.plugin_id,
             runId: run.id,
           });
           return;
@@ -326,6 +331,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
         log({
           severity: "success",
           message: `Transform ${transformId} added ${run.entity_count} entities and ${run.edge_count} edges`,
+          pluginId: run.plugin_id,
           runId: run.id,
         });
       } catch (error) {
@@ -341,6 +347,10 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
 
   const togglePanel = useCallback((panel: PanelName) => {
     dispatch({ kind: "panel/toggle", panel });
+  }, []);
+
+  const showPanel = useCallback((panel: PanelName) => {
+    dispatch({ kind: "panel/show", panel });
   }, []);
 
   const setFilter = useCallback((typeId: string | null, text: string) => {
@@ -375,6 +385,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       startTransform,
       setLayout,
       togglePanel,
+      showPanel,
       setFilter,
       select,
       clearLogs,
@@ -401,6 +412,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       select,
       setFilter,
       setLayout,
+      showPanel,
       startTransform,
       togglePanel,
     ],

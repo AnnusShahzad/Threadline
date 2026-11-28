@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 export type MenuItem = {
   id: string;
   label: string;
   disabled?: boolean;
+  /** Marks a checkable item; the role becomes menuitemcheckbox or menuitemradio. */
+  checkRole?: "menuitemcheckbox" | "menuitemradio";
   checked?: boolean;
   separatorBefore?: boolean;
   onSelect?(): void;
@@ -184,24 +186,28 @@ export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
                     moveToMenu(-1);
                   } else if (event.key === "Home") {
                     event.preventDefault();
-                    setActiveIndex(0);
+                    const firstEnabled = menu.items.findIndex((item) => item.disabled !== true);
+                    setActiveIndex(firstEnabled < 0 ? 0 : firstEnabled);
                   } else if (event.key === "End") {
                     event.preventDefault();
-                    setActiveIndex(menu.items.length - 1);
+                    const lastEnabled = menu.items.map((item) => item.disabled !== true).lastIndexOf(true);
+                    setActiveIndex(lastEnabled < 0 ? 0 : lastEnabled);
                   }
                 }}
               >
-                {menu.items.map((item, index) =>
-                  item.separatorBefore === true ? (
-                    <hr className="menu-bar__separator" key={`${item.id}-separator`} />
-                  ) : (
+                {menu.items.map((item, index) => (
+                  <Fragment key={item.id}>
+                    {item.separatorBefore === true ? (
+                      <hr className="menu-bar__separator" />
+                    ) : null}
                     <button
                       type="button"
-                      role="menuitem"
-                      key={item.id}
+                      role={item.checkRole ?? "menuitem"}
                       className="menu-bar__item"
                       disabled={item.disabled === true}
-                      aria-checked={item.checked === undefined ? undefined : item.checked}
+                      aria-checked={
+                        item.checkRole === undefined ? undefined : (item.checked ?? false)
+                      }
                       tabIndex={index === activeIndex ? 0 : -1}
                       ref={(node) => {
                         if (node === null) {
@@ -218,8 +224,8 @@ export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
                       </span>
                       {item.label}
                     </button>
-                  ),
-                )}
+                  </Fragment>
+                ))}
               </div>
             ) : null}
           </div>

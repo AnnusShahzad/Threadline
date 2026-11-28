@@ -1,6 +1,5 @@
 import {
   CirclePlus,
-  Eraser,
   Filter,
   LayoutGrid,
   Link2,
@@ -55,5 +54,4 @@ export const TOOLBAR_ICONS = {
   filter: <Filter size={17} aria-hidden="true" />,
   logs: <ScrollText size={17} aria-hidden="true" />,
   settings: <Settings size={17} aria-hidden="true" />,
-  clear: <Eraser size={17} aria-hidden="true" />,
 };

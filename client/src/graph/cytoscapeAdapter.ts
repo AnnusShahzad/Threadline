@@ -34,6 +34,27 @@ export type GraphCallbacks = {
 const ENTITY_PREFIX = "entity:";
 const EDGE_PREFIX = "edge:";
 
+/** Distance in model units between neighbouring new nodes. */
+const NEW_NODE_SPACING = 90;
+
+/** Place the nth candidate on an outward spiral from the viewport centre. */
+function spiralPosition(index: number): { x: number; y: number } {
+  if (index === 0) {
+    return { x: 0, y: 0 };
+  }
+  const angle = index * 2.399963;
+  const radius = NEW_NODE_SPACING * Math.sqrt(index);
+  return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+}
+
+/** True when a candidate position sits on top of an existing node. */
+function overlaps(candidate: { x: number; y: number }, occupied: { x: number; y: number }[]): boolean {
+  return occupied.some(
+    (position) =>
+      Math.hypot(candidate.x - position.x, candidate.y - position.y) < NEW_NODE_SPACING * 0.7,
+  );
+}
+
 /**
  * Owns the Cytoscape instance and every mutation of it.
  *
@@ -238,8 +259,15 @@ export class GraphAdapter {
 
     const additions: ElementDefinition[] = [];
     const updates: { id: string; data: Record<string, string | number> }[] = [];
-    const extent = cy.extent();
-    const centre = { x: (extent.x1 + extent.x2) / 2, y: (extent.y1 + extent.y2) / 2 };
+    const centre = this.viewportCentre();
+    // Existing nodes keep their positions; new nodes spiral out from the
+    // viewport centre until they find free space.
+    const occupied = cy
+      .nodes()
+      .map((node) => {
+        const position = node.position();
+        return { x: position.x, y: position.y };
+      });
     let addedCount = 0;
 
     for (const spec of snapshot.entities) {
@@ -252,18 +280,20 @@ export class GraphAdapter {
       if (!cy.getElementById(nodeId).empty()) {
         updates.push({ id: nodeId, data });
       } else {
-        // New nodes get a ring position so they stay visible without moving old ones.
-        const angle = (addedCount * 2.4) % (Math.PI * 2);
-        const radius = 60 + addedCount * 24;
+        let offset = spiralPosition(addedCount);
+        let attempt = addedCount;
+        while (overlaps({ x: centre.x + offset.x, y: centre.y + offset.y }, occupied)) {
+          attempt += 1;
+          offset = spiralPosition(attempt);
+        }
+        const position = { x: centre.x + offset.x, y: centre.y + offset.y };
+        occupied.push(position);
         additions.push({
           group: "nodes",
           data: { ...data, id: nodeId },
-          position: {
-            x: centre.x + Math.cos(angle) * radius,
-            y: centre.y + Math.sin(angle) * radius,
-          },
+          position,
         });
-        addedCount += 1;
+        addedCount = attempt + 1;
       }
       this.knownEntities.set(spec.entity.id, nodeId);
     }
@@ -382,6 +412,21 @@ export class GraphAdapter {
     }
     const extent = cy.extent();
     return { x: (extent.x1 + extent.x2) / 2, y: (extent.y1 + extent.y2) / 2 };
+  }
+
+  /** Centre of the visible area in model coordinates. */
+  private viewportCentre(): { x: number; y: number } {
+    const cy = this.cy;
+    if (cy === null) {
+      return { x: 0, y: 0 };
+    }
+    const rendered = this.centre();
+    const zoom = cy.zoom();
+    const pan = cy.pan();
+    return {
+      x: (rendered.x - pan.x) / zoom,
+      y: (rendered.y - pan.y) / zoom,
+    };
   }
 
   private emitSelection(): void {

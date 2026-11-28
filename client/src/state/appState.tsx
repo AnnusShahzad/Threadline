@@ -43,9 +43,9 @@ export type AppState = {
   highlightedEntityIds: string[];
 };
 
-export const MAX_LOG_ENTRIES = 500;
+const MAX_LOG_ENTRIES = 500;
 
-export const EMPTY_GRAPH: GraphSnapshot = {
+const EMPTY_GRAPH: GraphSnapshot = {
   investigation_id: "",
   entities: [],
   edges: [],
@@ -83,6 +83,7 @@ export type AppAction =
   | { kind: "settings/set"; available: boolean; error: string | null; items: SettingDescriptor[] }
   | { kind: "layout/set"; layout: LayoutName }
   | { kind: "panel/toggle"; panel: PanelName }
+  | { kind: "panel/show"; panel: PanelName }
   | { kind: "filter/set"; typeId: string | null; text: string }
   | { kind: "highlight/set"; entityIds: string[] }
   | { kind: "log/append"; entry: Omit<LogEntry, "id" | "at"> }
@@ -134,6 +135,11 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         panels: { ...state.panels, [action.panel]: !state.panels[action.panel] },
+      };
+    case "panel/show":
+      return {
+        ...state,
+        panels: { ...state.panels, [action.panel]: true },
       };
     case "filter/set":
       return { ...state, filter: { typeId: action.typeId, text: action.text } };

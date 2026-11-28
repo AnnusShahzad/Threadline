@@ -47,7 +47,10 @@ function escapeAttribute(value: string): string {
     .replace(/>/g, "&#62;");
 }
 
-function renderIcon(nodes: IconNode[]): string {
+/** Colour of the icon strokes; an embedded SVG cannot inherit `currentColor`. */
+const ICON_STROKE = "#e2e8f0";
+
+function renderIcon(nodes: IconNode[], stroke: string): string {
   const body = nodes
     .filter(([element]) => ALLOWED_ELEMENTS.has(element))
     .map(([element, attributes]) => {
@@ -58,19 +61,25 @@ function renderIcon(nodes: IconNode[]): string {
       return `<${element} ${rendered} />`;
     })
     .join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${stroke}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 }
 
-/** Build one sanitized SVG data URL for an entity type icon. */
-export function iconDataUrl(typeId: string, declaredIcon?: string): string {
+/**
+ * Build one sanitized SVG data URL for an entity type icon.
+ *
+ * The stroke colour is explicit because a data URL is an isolated document that
+ * cannot resolve `currentColor` against the page.
+ */
+export function iconDataUrl(typeId: string, declaredIcon?: string, stroke: string = ICON_STROKE): string {
   const name = iconNameFor(typeId, declaredIcon);
-  const cached = cache.get(name);
+  const key = `${name}|${stroke}`;
+  const cached = cache.get(key);
   if (cached !== undefined) {
     return cached;
   }
   const nodes = LUCIDE_ICON_NODES[name] ?? LUCIDE_ICON_NODES[FALLBACK_ICON] ?? [];
-  const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(renderIcon(nodes))}`;
-  cache.set(name, url);
+  const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(renderIcon(nodes, stroke))}`;
+  cache.set(key, url);
   return url;
 }
 

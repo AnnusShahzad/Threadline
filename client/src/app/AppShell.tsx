@@ -173,7 +173,7 @@ export function AppShell(): React.ReactElement {
           {
             id: "file.open",
             label: "Open investigation",
-            onSelect: () => commands.togglePanel("palette"),
+            onSelect: () => commands.showPanel("palette"),
           },
           {
             id: "file.rename",
@@ -220,7 +220,7 @@ export function AppShell(): React.ReactElement {
         id: "edit",
         label: "Edit",
         items: [
-          { id: "edit.addEntity", label: "Add entity", onSelect: () => commands.togglePanel("palette") },
+          { id: "edit.addEntity", label: "Add entity", onSelect: () => commands.showPanel("palette") },
           { id: "edit.addLink", label: "Add link", onSelect: startLink },
           {
             id: "edit.delete",
@@ -248,6 +248,7 @@ export function AppShell(): React.ReactElement {
           {
             id: "view.layoutGrid",
             label: "Layout: Grid",
+            checkRole: "menuitemradio",
             checked: state.layout === "grid",
             separatorBefore: true,
             onSelect: () => commands.setLayout("grid"),
@@ -255,18 +256,21 @@ export function AppShell(): React.ReactElement {
           {
             id: "view.layoutConcentric",
             label: "Layout: Concentric",
+            checkRole: "menuitemradio",
             checked: state.layout === "concentric",
             onSelect: () => commands.setLayout("concentric"),
           },
           {
             id: "view.layoutBfs",
             label: "Layout: Breadth-first",
+            checkRole: "menuitemradio",
             checked: state.layout === "breadthfirst",
             onSelect: () => commands.setLayout("breadthfirst"),
           },
           {
             id: "view.panels",
             label: "Toggle panels",
+            checkRole: "menuitemcheckbox",
             checked: state.panels.palette && state.panels.inspector,
             separatorBefore: true,
             onSelect: () => {
@@ -277,6 +281,7 @@ export function AppShell(): React.ReactElement {
           {
             id: "view.logs",
             label: "Toggle logs",
+            checkRole: "menuitemcheckbox",
             checked: state.panels.logs,
             onSelect: () => commands.togglePanel("logs"),
           },
@@ -372,7 +377,7 @@ export function AppShell(): React.ReactElement {
         id: "addEntity",
         label: "Add entity",
         icon: TOOLBAR_ICONS.addEntity,
-        onSelect: () => commands.togglePanel("palette"),
+        onSelect: () => commands.showPanel("palette"),
       },
       { id: "addLink", label: "Add link", icon: TOOLBAR_ICONS.addLink, onSelect: startLink },
       {
