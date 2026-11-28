@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,9 +13,13 @@ from fastapi.staticfiles import StaticFiles
 
 from threadline.api import health
 from threadline.config import Paths
+from threadline.plugins.discovery import discover_plugins
+from threadline.plugins.registry import PluginRegistryStore, build_registry
 from threadline.storage.database import open_database
 
 CLIENT_BUILD_HINT = "Client bundle missing: run `npm run build` in client/"
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(paths: Paths) -> FastAPI:
@@ -24,6 +29,8 @@ def create_app(paths: Paths) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         paths.ensure_directories()
         app.state.database = await open_database(paths.database_file)
+        app.state.registry = PluginRegistryStore(build_registry([]))
+        await _discover_plugins(app, paths.plugins_dir)
         try:
             yield
         finally:
@@ -33,6 +40,16 @@ def create_app(paths: Paths) -> FastAPI:
     app.include_router(health.router)
     _serve_client(app, paths.client_dist_dir, paths.client_landing_dir)
     return app
+
+
+async def _discover_plugins(app: FastAPI, plugins_dir: Path) -> None:
+    """Index local plugin folders; a broken folder must not stop the server."""
+    try:
+        candidates = await discover_plugins(plugins_dir)
+    except Exception:
+        logger.exception("plugin discovery failed; the server starts without plugins")
+        return
+    app.state.registry.replace(build_registry(candidates))
 
 
 def _serve_client(app: FastAPI, client_dist_dir: Path, client_landing_dir: Path) -> None:

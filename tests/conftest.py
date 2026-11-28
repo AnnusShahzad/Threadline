@@ -19,6 +19,7 @@ def paths(tmp_path: Path) -> Paths:
     return Paths(
         data_dir=tmp_path / "data",
         transforms_dir=tmp_path / "transforms",
+        plugins_dir=tmp_path / "plugins",
         client_dist_dir=tmp_path / "client-dist",
         client_landing_dir=landing_dir,
     )

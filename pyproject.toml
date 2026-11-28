@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "aiosqlite>=0.20",
     "fastapi>=0.115",
+    "psutil>=6.1",
     "pydantic>=2.9",
     "uvicorn[standard]>=0.32",
 ]
@@ -18,6 +19,7 @@ dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "ruff>=0.7",
+    "types-psutil>=6.1",
 ]
 
 [build-system]

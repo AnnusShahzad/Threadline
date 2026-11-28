@@ -1,0 +1,189 @@
+"""Discovery keeps broken plugin folders away from the running application."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from threadline.plugins.discovery import discover_plugins
+from threadline.plugins.registry import build_registry
+
+DESCRIBE_SCRIPT = """
+import json
+import sys
+
+if "--describe" not in sys.argv:
+    raise SystemExit("describe only")
+
+metadata = {
+    "plugin_id": "demo",
+    "version": "1.0.0",
+    "entities": [
+        {
+            "type_id": "demo_record",
+            "label": "Demo Record",
+            "category": "Network",
+            "icon": "file-text",
+            "property_specs": [
+                {"key": "score", "label": "Score", "data_type": "integer"}
+            ],
+        }
+    ],
+    "transforms": [
+        {
+            "transform_id": "domain_to_demo",
+            "label": "Domain to Demo",
+            "source_id": "demo_source",
+            "input_type_ids": ["domain"],
+            "output_type_ids": ["demo_record"],
+            "timeout_seconds": 10,
+            "settings": ["api_key"],
+        }
+    ],
+    "settings": [
+        {"key": "api_key", "label": "API Key", "required": True, "secret": True}
+    ],
+}
+print(json.dumps(metadata))
+"""
+
+
+def _write_plugin(folder: Path, manifest: dict[str, Any], script: str = DESCRIBE_SCRIPT) -> Path:
+    folder.mkdir(parents=True)
+    (folder / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (folder / "plugin.py").write_text(script, encoding="utf-8")
+    return folder
+
+
+def _manifest(plugin_id: str = "demo") -> dict[str, Any]:
+    return {
+        "id": plugin_id,
+        "name": "Demo Plugin",
+        "version": "1.0.0",
+        "command": ["{python}", "plugin.py"],
+    }
+
+
+async def test_valid_plugin_is_discovered_and_indexed(tmp_path: Path) -> None:
+    _write_plugin(tmp_path / "demo", _manifest())
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    record = registry.find_plugin("demo")
+    assert record is not None
+    assert record.enabled
+    assert record.reason is None
+    assert record.command[0] == sys.executable
+    assert registry.find_entity_type("demo_record") is not None
+    assert registry.find_transform("domain_to_demo") is not None
+    assert registry.find_transform("domain_to_demo").input_type_ids == ("domain",)
+    assert registry.find_plugin("demo").settings[0].key == "api_key"
+
+
+async def test_built_in_entity_types_are_always_registered(tmp_path: Path) -> None:
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    for type_id in (
+        "domain",
+        "ipv4_address",
+        "ipv6_address",
+        "dns_record",
+        "email_address",
+        "url",
+        "username",
+        "person",
+        "organization",
+    ):
+        assert registry.find_entity_type(type_id) is not None
+
+
+async def test_duplicate_plugin_ids_are_disabled_with_a_reason(tmp_path: Path) -> None:
+    _write_plugin(tmp_path / "first", _manifest())
+    _write_plugin(tmp_path / "second", _manifest())
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    assert registry.find_plugin("demo").enabled is False
+    assert "duplicate plugin id demo" in registry.find_plugin("demo").reason
+    assert registry.find_transform("domain_to_demo") is None
+
+
+async def test_malformed_manifest_keeps_the_folder_listed_but_disabled(tmp_path: Path) -> None:
+    folder = tmp_path / "broken"
+    folder.mkdir()
+    (folder / "plugin.json").write_text("{not json", encoding="utf-8")
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    assert len(registry.plugins) == 1
+    record = registry.plugins[0]
+    assert record.enabled is False
+    assert "not valid JSON" in record.reason
+
+
+async def test_invalid_plugin_id_is_reported(tmp_path: Path) -> None:
+    _write_plugin(tmp_path / "demo", _manifest(plugin_id="Demo Plugin"))
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    assert registry.plugins[0].enabled is False
+    assert "plugin id" in registry.plugins[0].reason
+
+
+async def test_description_timeout_disables_the_plugin(tmp_path: Path) -> None:
+    _write_plugin(
+        tmp_path / "slow",
+        _manifest(),
+        script="import time\ntime.sleep(30)\n",
+    )
+
+    registry = build_registry(await discover_plugins(tmp_path, describe_timeout=0.5))
+
+    record = registry.plugins[0]
+    assert record.enabled is False
+    assert "timed out" in record.reason
+
+
+async def test_invalid_type_reference_disables_the_plugin(tmp_path: Path) -> None:
+    script = DESCRIBE_SCRIPT.replace(
+        '"output_type_ids": ["demo_record"]', '"output_type_ids": ["ghost"]'
+    )
+    _write_plugin(tmp_path / "demo", _manifest(), script=script)
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    record = registry.plugins[0]
+    assert record.enabled is False
+    assert "unknown entity type ghost" in record.reason
+
+
+async def test_non_finite_numbers_in_metadata_are_rejected(tmp_path: Path) -> None:
+    script = DESCRIBE_SCRIPT.replace('"timeout_seconds": 10', '"timeout_seconds": float("nan")')
+    _write_plugin(tmp_path / "demo", _manifest(), script=script)
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    assert registry.plugins[0].enabled is False
+    assert "not valid JSON" in registry.plugins[0].reason
+
+
+async def test_plugin_may_not_run_through_a_shell(tmp_path: Path) -> None:
+    manifest = _manifest()
+    manifest["command"] = ["sh", "-c", "echo hi"]
+    _write_plugin(tmp_path / "demo", manifest)
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    assert registry.plugins[0].enabled is False
+    assert "shell" in registry.plugins[0].reason
+
+
+@pytest.mark.parametrize("missing_dir", [Path("/nonexistent/plugins")])
+async def test_missing_plugin_directory_is_not_an_error(tmp_path: Path, missing_dir: Path) -> None:
+    registry = build_registry(await discover_plugins(missing_dir))
+
+    assert registry.plugins == ()
