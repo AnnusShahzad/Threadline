@@ -362,11 +362,25 @@ export class GraphAdapter {
   }
 
   zoomIn(): void {
-    this.cy?.zoom({ level: Math.min(4, (this.cy?.zoom() ?? 1) * 1.2), renderedPosition: this.centre() });
+    const cy = this.cy;
+    if (cy === null) {
+      return;
+    }
+    cy.zoom({
+      level: Math.min(4, cy.zoom() * 1.2),
+      renderedPosition: this.renderedCentre(),
+    });
   }
 
   zoomOut(): void {
-    this.cy?.zoom({ level: Math.max(0.05, (this.cy?.zoom() ?? 1) / 1.2), renderedPosition: this.centre() });
+    const cy = this.cy;
+    if (cy === null) {
+      return;
+    }
+    cy.zoom({
+      level: Math.max(0.05, cy.zoom() / 1.2),
+      renderedPosition: this.renderedCentre(),
+    });
   }
 
   fit(): void {
@@ -414,19 +428,24 @@ export class GraphAdapter {
     return { x: (extent.x1 + extent.x2) / 2, y: (extent.y1 + extent.y2) / 2 };
   }
 
-  /** Centre of the visible area in model coordinates. */
+  /**
+   * Centre of the visible area in model coordinates.
+   *
+   * `cy.extent()` already reports the model-space viewport box, so its midpoint
+   * needs no further conversion.
+   */
   private viewportCentre(): { x: number; y: number } {
+    return this.centre();
+  }
+
+  /** Centre of the visible area in rendered pixels, for zoom anchoring. */
+  private renderedCentre(): { x: number; y: number } {
     const cy = this.cy;
     if (cy === null) {
       return { x: 0, y: 0 };
     }
-    const rendered = this.centre();
-    const zoom = cy.zoom();
-    const pan = cy.pan();
-    return {
-      x: (rendered.x - pan.x) / zoom,
-      y: (rendered.y - pan.y) / zoom,
-    };
+    const extent = cy.renderedExtent();
+    return { x: (extent.x1 + extent.x2) / 2, y: (extent.y1 + extent.y2) / 2 };
   }
 
   private emitSelection(): void {

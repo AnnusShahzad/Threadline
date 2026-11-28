@@ -136,6 +136,11 @@ export function deleteEdge(edgeId: string): Promise<void> {
   return request<void>(`/api/edges/${edgeId}`, { method: "DELETE" });
 }
 
+/** Read the plugin registry as the server last built it. */
+export function listPlugins(): Promise<PluginList> {
+  return request<PluginList>("/api/plugins");
+}
+
 /** Rescan plugin folders on the server and return the fresh registry. */
 export function refreshPlugins(): Promise<PluginList> {
   return request<PluginList>("/api/plugins/refresh", { method: "POST" });

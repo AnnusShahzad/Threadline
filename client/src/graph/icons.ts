@@ -56,7 +56,12 @@ function renderIcon(nodes: IconNode[], stroke: string): string {
     .map(([element, attributes]) => {
       const rendered = Object.entries(attributes)
         .filter(([name]) => name !== "key")
-        .map(([name, value]) => `${name}="${escapeAttribute(String(value))}"`)
+        .map(([name, value]) => {
+          // `currentColor` resolves to black inside an isolated SVG document,
+          // so every reference becomes the explicit stroke colour.
+          const resolved = value === "currentColor" ? stroke : String(value);
+          return `${name}="${escapeAttribute(resolved)}"`;
+        })
         .join(" ");
       return `<${element} ${rendered} />`;
     })

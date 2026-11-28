@@ -10,7 +10,13 @@ import {
 } from "react";
 import * as api from "../api/client";
 import { ApiError } from "../api/client";
-import type { GraphSnapshot, Investigation, TransformRun } from "../api/types";
+import type {
+  EntityType,
+  GraphSnapshot,
+  Investigation,
+  PluginDescriptor,
+  TransformRun,
+} from "../api/types";
 import {
   appReducer,
   initialState,
@@ -33,6 +39,7 @@ export type AppCommands = {
   deleteEntity(entityId: string): Promise<void>;
   addEdge(sourceId: string, targetId: string, label: string): Promise<void>;
   deleteEdge(edgeId: string): Promise<void>;
+  loadPlugins(): Promise<void>;
   refreshPlugins(): Promise<void>;
   refreshSettings(): Promise<void>;
   putSetting(settingId: string, value: string): Promise<void>;
@@ -229,11 +236,25 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
     [fail, log, refreshGraph],
   );
 
+  const applyRegistry = useCallback((registry: { plugins: PluginDescriptor[]; entity_types: EntityType[] }) => {
+    dispatch({ kind: "plugins/set", plugins: registry.plugins });
+    dispatch({ kind: "entityTypes/set", entityTypes: registry.entity_types });
+  }, []);
+
+  /** Read the registry the server already built; no folder rescan happens here. */
+  const loadPlugins = useCallback(async () => {
+    try {
+      applyRegistry(await api.listPlugins());
+    } catch (error) {
+      fail("Loading plugins", error);
+    }
+  }, [applyRegistry, fail]);
+
+  /** Rescan plugin folders on request. */
   const refreshPlugins = useCallback(async () => {
     try {
       const registry = await api.refreshPlugins();
-      dispatch({ kind: "plugins/set", plugins: registry.plugins });
-      dispatch({ kind: "entityTypes/set", entityTypes: registry.entity_types });
+      applyRegistry(registry);
       log({
         severity: "success",
         message: `Rescanned plugin folders: ${registry.plugins.length} plugins`,
@@ -241,7 +262,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
     } catch (error) {
       fail("Refreshing plugins", error);
     }
-  }, [fail, log]);
+  }, [applyRegistry, fail, log]);
 
   const refreshSettings = useCallback(async () => {
     try {
@@ -378,6 +399,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       deleteEntity,
       addEdge,
       deleteEdge,
+      loadPlugins,
       refreshPlugins,
       refreshSettings,
       putSetting,
@@ -401,6 +423,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       deleteInvestigation,
       deleteSetting,
       log,
+      loadPlugins,
       openInvestigation,
       putSetting,
       refreshGraph,
@@ -421,9 +444,9 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
   useEffect(() => {
     void refreshHealth();
     void refreshInvestigations();
-    void refreshPlugins();
+    void loadPlugins();
     void refreshSettings();
-  }, [refreshHealth, refreshInvestigations, refreshPlugins, refreshSettings]);
+  }, [loadPlugins, refreshHealth, refreshInvestigations, refreshSettings]);
 
   const value = useMemo(() => ({ state, commands }), [state, commands]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
