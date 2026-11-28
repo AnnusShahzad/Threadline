@@ -320,6 +320,49 @@ async def test_missing_required_setting_disables_the_transform(
         await database.close()
 
 
+async def test_shutdown_marks_unfinished_runs_failed(
+    paths: Paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_plugin(tmp_path / "fake", timeout_seconds=30)
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Shutdown test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+        monkeypatch.setenv("FAKE_MODE", "timeout")
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        await _wait_for_status(RunRepository(database), run.id, RunStatus.RUNNING)
+
+        await service.shutdown()
+
+        finished = await RunRepository(database).get(run.id)
+        assert finished.status is RunStatus.FAILED
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {"seed.example"}
+    finally:
+        await database.close()
+
+
+async def _wait_for_status(
+    runs: RunRepository,
+    run_id: str,
+    status: RunStatus,
+) -> TransformRun:
+    for _ in range(200):
+        run = await runs.get(run_id)
+        if run.status is status:
+            return run
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"transform run did not reach {status}")
+
+
 async def test_source_rate_limiter_spaces_runs_of_one_source() -> None:
     limiter = SourceRateLimiter(0.2)
 

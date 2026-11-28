@@ -14,6 +14,7 @@ values to ``Transform.run(request, settings)``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 from collections.abc import Iterable, Mapping
@@ -101,6 +102,11 @@ class TransformRunner:
         try:
             await self._send_entity(process, request.entity)
             stdout, stderr = await self._capture(process, request)
+        except asyncio.CancelledError:
+            # A cancelled run must not leave its child process behind.
+            with contextlib.suppress(Exception):
+                await terminate_process_tree(process)
+            raise
         finally:
             self._active.discard(process)
 

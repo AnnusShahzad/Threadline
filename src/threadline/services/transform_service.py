@@ -91,11 +91,11 @@ class TransformService:
 
     async def shutdown(self) -> None:
         """Stop running transforms and fail every unfinished run."""
-        await self._runner.shutdown()
         for task in list(self._tasks):
             task.cancel()
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
+        await self._runner.shutdown()
         await self._runs.fail_unfinished(
             "cancelled", "transform run was cancelled when the application stopped"
         )
