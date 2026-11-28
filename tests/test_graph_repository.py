@@ -105,9 +105,9 @@ async def test_canonical_graph_deduplicates_and_preserves_run_observations(
         )
 
         statements: list[str] = []
-        connection.set_trace_callback(statements.append)
+        await connection.set_trace_callback(statements.append)
         snapshot = await graph.load_graph_snapshot(investigation.id)
-        connection.set_trace_callback(None)
+        await connection.set_trace_callback(None)
 
         assert isinstance(snapshot, GraphSnapshot)
         assert len(snapshot.entities) == 2
@@ -120,7 +120,10 @@ async def test_canonical_graph_deduplicates_and_preserves_run_observations(
         assert {
             observation.properties["source_marker"] for observation in snapshot.observations
         } == {"first", "second"}
-        assert sum("SELECT" in statement.upper() for statement in statements) <= 4
+        select_statements = [
+            statement for statement in statements if statement.lstrip().upper().startswith("SELECT")
+        ]
+        assert len(select_statements) == 4
     finally:
         await connection.close()
 
