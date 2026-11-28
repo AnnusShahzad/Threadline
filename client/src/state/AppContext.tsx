@@ -14,7 +14,6 @@ import type { GraphSnapshot, Investigation, TransformRun } from "../api/types";
 import {
   appReducer,
   initialState,
-  type AppAction,
   type AppState,
   type LayoutName,
   type LogEntry,
@@ -49,7 +48,6 @@ export type AppCommands = {
 
 type AppContextValue = {
   state: AppState;
-  dispatch: React.Dispatch<AppAction>;
   commands: AppCommands;
 };
 
@@ -415,7 +413,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
     void refreshSettings();
   }, [refreshHealth, refreshInvestigations, refreshPlugins, refreshSettings]);
 
-  const value = useMemo(() => ({ state, dispatch, commands }), [state, commands]);
+  const value = useMemo(() => ({ state, commands }), [state, commands]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 

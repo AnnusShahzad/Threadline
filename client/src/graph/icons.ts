@@ -1,4 +1,3 @@
-import type { Edge, Entity } from "../api/types";
 import { LUCIDE_ICON_NODES, type IconNode } from "./lucideIconData";
 
 const FALLBACK_ICON = "circle-help";
@@ -87,24 +86,3 @@ export function colourForCategory(category: string): string {
   return CATEGORY_COLOURS[category.toLowerCase()] ?? "#38bdf8";
 }
 
-export type GraphElementInput = {
-  entity: Entity;
-  iconUrl: string;
-  colour: string;
-  dimmed: boolean;
-  highlighted: boolean;
-};
-
-export type GraphEdgeInput = {
-  edge: Edge;
-  manual: boolean;
-  dimmed: boolean;
-};
-
-export function elementKey(entityId: string): string {
-  return `entity:${entityId}`;
-}
-
-export function edgeKey(edgeId: string): string {
-  return `edge:${edgeId}`;
-}

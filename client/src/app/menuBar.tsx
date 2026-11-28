@@ -20,13 +20,20 @@ export type MenuBarProps = {
 };
 
 /**
- * Keyboard-accessible menu bar: arrow keys move, Enter activates, Escape closes.
+ * Keyboard-accessible menu bar: arrows move, Enter activates, Escape closes.
  */
 export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const barRef = useRef<HTMLDivElement | null>(null);
-  const buttonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const triggerRefs = useRef(new Map<string, HTMLButtonElement>());
+  const itemRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  const openMenu = (menu: MenuDefinition): void => {
+    const firstEnabled = menu.items.findIndex((item) => item.disabled !== true);
+    setActiveIndex(firstEnabled < 0 ? 0 : firstEnabled);
+    setOpenMenuId(menu.id);
+  };
 
   useEffect(() => {
     if (openMenuId === null) {
@@ -40,11 +47,11 @@ export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
     if (enabled.length === 0) {
       return;
     }
-    const firstEnabled = menu.items.findIndex((item) => item.disabled !== true);
-    const button = buttonRefs.current.get(openMenuId);
-    button?.focus();
-    setActiveIndex(firstEnabled < 0 ? 0 : firstEnabled);
-  }, [openMenuId, menus]);
+    const item = menu.items[activeIndex];
+    if (item !== undefined) {
+      itemRefs.current.get(item.id)?.focus();
+    }
+  }, [activeIndex, menus, openMenuId]);
 
   useEffect(() => {
     if (openMenuId === null) {
@@ -59,13 +66,6 @@ export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [openMenuId]);
-
-  const openMenu = (menu: MenuDefinition, index: number): void => {
-    setOpenMenuId(menu.id);
-    const firstEnabled = menu.items.findIndex((item) => item.disabled !== true);
-    setActiveIndex(firstEnabled < 0 ? 0 : firstEnabled);
-    void index;
-  };
 
   const move = (delta: number): void => {
     const menu = menus.find((item) => item.id === openMenuId);
@@ -82,12 +82,34 @@ export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
     setActiveIndex(next);
   };
 
+  const moveToMenu = (delta: number): void => {
+    const currentIndex = menus.findIndex((item) => item.id === openMenuId);
+    if (currentIndex < 0) {
+      return;
+    }
+    const nextIndex = (currentIndex + delta + menus.length) % menus.length;
+    const next = menus[nextIndex];
+    if (next === undefined) {
+      return;
+    }
+    openMenu(next);
+    triggerRefs.current.get(next.id)?.focus();
+  };
+
   const activate = (item: MenuItem): void => {
     if (item.disabled === true) {
       return;
     }
     setOpenMenuId(null);
     item.onSelect?.();
+  };
+
+  const close = (): void => {
+    const id = openMenuId;
+    setOpenMenuId(null);
+    if (id !== null) {
+      triggerRefs.current.get(id)?.focus();
+    }
   };
 
   return (
@@ -104,16 +126,30 @@ export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
               aria-expanded={open}
               ref={(node) => {
                 if (node === null) {
-                  buttonRefs.current.delete(menu.id);
+                  triggerRefs.current.delete(menu.id);
                 } else {
-                  buttonRefs.current.set(menu.id, node);
+                  triggerRefs.current.set(menu.id, node);
                 }
               }}
-              onClick={() => (open ? setOpenMenuId(null) : openMenu(menu, 0))}
+              onClick={() => (open ? close() : openMenu(menu))}
               onKeyDown={(event) => {
                 if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  openMenu(menu, 0);
+                  openMenu(menu);
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  const lastEnabled = menu.items.map((item) => item.disabled !== true).lastIndexOf(true);
+                  setActiveIndex(lastEnabled < 0 ? 0 : lastEnabled);
+                  setOpenMenuId(menu.id);
+                } else if (event.key === "Escape" && open) {
+                  event.preventDefault();
+                  close();
+                } else if (event.key === "ArrowRight" && open) {
+                  event.preventDefault();
+                  moveToMenu(1);
+                } else if (event.key === "ArrowLeft" && open) {
+                  event.preventDefault();
+                  moveToMenu(-1);
                 }
               }}
             >
@@ -133,14 +169,25 @@ export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
                     move(-1);
                   } else if (event.key === "Escape") {
                     event.preventDefault();
-                    setOpenMenuId(null);
-                    buttonRefs.current.get(menu.id)?.focus();
+                    close();
                   } else if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
                     const item = menu.items[activeIndex];
                     if (item !== undefined) {
                       activate(item);
                     }
+                  } else if (event.key === "ArrowRight") {
+                    event.preventDefault();
+                    moveToMenu(1);
+                  } else if (event.key === "ArrowLeft") {
+                    event.preventDefault();
+                    moveToMenu(-1);
+                  } else if (event.key === "Home") {
+                    event.preventDefault();
+                    setActiveIndex(0);
+                  } else if (event.key === "End") {
+                    event.preventDefault();
+                    setActiveIndex(menu.items.length - 1);
                   }
                 }}
               >
@@ -156,6 +203,13 @@ export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
                       disabled={item.disabled === true}
                       aria-checked={item.checked === undefined ? undefined : item.checked}
                       tabIndex={index === activeIndex ? 0 : -1}
+                      ref={(node) => {
+                        if (node === null) {
+                          itemRefs.current.delete(item.id);
+                        } else {
+                          itemRefs.current.set(item.id, node);
+                        }
+                      }}
                       onClick={() => activate(item)}
                       onMouseEnter={() => setActiveIndex(index)}
                     >

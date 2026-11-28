@@ -8,7 +8,6 @@ import type {
   JsonProperties,
   PluginList,
   SettingsList,
-  TransformDescriptor,
   TransformRun,
   TransformRunAccepted,
 } from "./types";
@@ -145,10 +144,6 @@ export function refreshPlugins(): Promise<PluginList> {
   return request<PluginList>("/api/plugins/refresh", { method: "POST" });
 }
 
-export function listEntityTypes(): Promise<PluginList["entity_types"]> {
-  return request<PluginList["entity_types"]>("/api/entity-types");
-}
-
 export function startTransformRun(body: {
   investigation_id: string;
   entity_id: string;
@@ -178,5 +173,3 @@ export function putSetting(settingId: string, value: string): Promise<void> {
 export function deleteSetting(settingId: string): Promise<void> {
   return request<void>(`/api/settings/${encodeURIComponent(settingId)}`, { method: "DELETE" });
 }
-
-export type { TransformDescriptor };
