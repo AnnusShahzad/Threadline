@@ -2,25 +2,25 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, status
 
 from threadline.api.dependencies import Transforms
 from threadline.api.schemas import TransformRunAccepted, TransformRunCreate, TransformRunResponse
-from threadline.domain import TransformRun
-from threadline.storage.run_repository import RunRepository
+from threadline.services.transform_service import TransformRunResult
 
 router = APIRouter(prefix="/api/transform-runs", tags=["transform-runs"])
 
 
-def _response(run: TransformRun, entity_count: int, edge_count: int) -> TransformRunResponse:
+def _response(result: TransformRunResult) -> TransformRunResponse:
+    run = result.run
     return TransformRunResponse(
         id=run.id,
         investigation_id=run.investigation_id,
         plugin_id=run.plugin_id,
         transform_id=run.transform_id,
         status=run.status.value,
-        entity_count=entity_count,
-        edge_count=edge_count,
+        entity_count=result.entity_count,
+        edge_count=result.edge_count,
         error_code=run.error_code,
         error_message=run.error_message,
         log=run.log,
@@ -40,9 +40,6 @@ async def start_transform_run(
 
 
 @router.get("/{run_id}", response_model=TransformRunResponse)
-async def get_transform_run(request: Request, run_id: str) -> TransformRunResponse:
+async def get_transform_run(run_id: str, transforms: Transforms) -> TransformRunResponse:
     """Return one transform run with its counts, error, and bounded log."""
-    runs = RunRepository(request.app.state.database)
-    run = await runs.get(run_id)
-    entity_count, edge_count = await runs.observation_counts(run_id)
-    return _response(run, entity_count, edge_count)
+    return _response(await transforms.get_run(run_id))

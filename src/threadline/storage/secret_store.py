@@ -97,7 +97,7 @@ class KeyringSecretStore:
 
 
 class MemorySecretStore:
-    """Hold secrets in memory; used by tests and by sessions without a keyring."""
+    """Hold secrets in memory for tests only; the application never falls back to it."""
 
     def __init__(self) -> None:
         self._values: dict[str, str] = {}

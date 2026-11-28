@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from threadline.domain import (
     ConflictError,
@@ -30,6 +31,15 @@ from threadline.storage.transform_result_repository import TransformResultReposi
 from threadline_sdk import EntitySnapshot
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class TransformRunResult:
+    """One transform run with the counts it produced."""
+
+    run: TransformRun
+    entity_count: int
+    edge_count: int
 
 
 class TransformService:
@@ -88,6 +98,12 @@ class TransformService:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return run
+
+    async def get_run(self, run_id: str) -> TransformRunResult:
+        """Return one transform run with the counts it produced."""
+        run = await self._runs.get(run_id)
+        entity_count, edge_count = await self._runs.observation_counts(run_id)
+        return TransformRunResult(run=run, entity_count=entity_count, edge_count=edge_count)
 
     async def shutdown(self) -> None:
         """Stop running transforms and fail every unfinished run."""

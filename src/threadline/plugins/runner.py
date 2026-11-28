@@ -1,7 +1,11 @@
 """Run one transform in an isolated child process.
 
-The child receives one entity as JSON on stdin and must answer with exactly
-one JSON object on stdout:
+The child receives the requested transform and one entity as JSON on stdin:
+
+    {"transform_id": "domain_to_record",
+     "entity": {"ref": "input", "type_id": "domain", "value": "example.com"}}
+
+and must answer with exactly one JSON object on stdout:
 
     {"entities": [{"ref": "e1", "type_id": "domain", "value": "example.com"}],
      "edges": [{"source_ref": "e1", "target_ref": "input", "label": "found"}]}
@@ -16,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -100,7 +105,7 @@ class TransformRunner:
         )
         self._active.add(process)
         try:
-            await self._send_entity(process, request.entity)
+            await self._send_entity(process, request)
             stdout, stderr = await self._capture(process, request)
         except asyncio.CancelledError:
             # A cancelled run must not leave its child process behind.
@@ -122,16 +127,17 @@ class TransformRunner:
     async def _send_entity(
         self,
         process: asyncio.subprocess.Process,
-        entity: EntitySnapshot,
+        request: TransformRunRequest,
     ) -> None:
         payload = json.dumps(
             {
+                "transform_id": request.transform_id,
                 "entity": {
-                    "ref": entity.ref,
-                    "type_id": entity.type_id,
-                    "value": entity.value,
-                    "properties": dict(entity.properties),
-                }
+                    "ref": request.entity.ref,
+                    "type_id": request.entity.type_id,
+                    "value": request.entity.value,
+                    "properties": dict(request.entity.properties),
+                },
             },
             allow_nan=False,
         )
@@ -222,6 +228,7 @@ class TransformRunner:
                 raise TransformExecutionError(
                     "invalid_result", f"entity {ref} properties must be a JSON object"
                 )
+            _require_json_value(properties, f"entity {ref} properties")
             self._validate_type(type_id, request)
             self._validate_properties(type_id, properties)
             drafts.append(EntityDraft(ref=ref, type_id=type_id, value=value, properties=properties))
@@ -257,6 +264,7 @@ class TransformRunner:
                 raise TransformExecutionError(
                     "invalid_result", "edge properties must be a JSON object"
                 )
+            _require_json_value(properties, "edge properties")
             for ref in (source_ref, target_ref):
                 if ref not in refs:
                     raise TransformExecutionError(
@@ -287,6 +295,13 @@ class TransformRunner:
             )
 
     def _validate_properties(self, type_id: str, properties: Mapping[str, Any]) -> None:
+        """Check the properties of one entity against its type.
+
+        A type that declares no property specs accepts dynamic properties, because
+        sources add properties the core cannot know in advance. Those properties
+        must still be JSON the graph can store faithfully. A type that declares
+        specs accepts only those keys, and every value must match its data type.
+        """
         entity_type = self._registry.registry.find_entity_type(type_id)
         if entity_type is None:
             return
@@ -322,6 +337,27 @@ def redact(text: str, secrets: Iterable[str]) -> str:
         if secret:
             text = text.replace(secret, "[redacted]")
     return text
+
+
+def _require_json_value(value: Any, name: str) -> None:
+    """Reject property values that JSON cannot carry faithfully."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise TransformExecutionError("invalid_result", f"{name} must hold finite numbers")
+        return
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _require_json_value(item, f"{name}[{index}]")
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TransformExecutionError("invalid_result", f"{name} keys must be strings")
+            _require_json_value(item, f"{name}.{key}")
+        return
+    raise TransformExecutionError("invalid_result", f"{name} must be JSON-compatible")
 
 
 def _matches_data_type(value: Any, data_type: str) -> bool:

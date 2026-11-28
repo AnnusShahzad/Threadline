@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from threadline.config import Paths
 from threadline.main import create_app
+from threadline.storage.secret_store import MemorySecretStore
 
 PLUGIN_SOURCE = """
 import json
@@ -115,6 +116,49 @@ def _wait_for_run(client: TestClient, run_id: str) -> dict[str, object]:
             return run
         time.sleep(0.05)
     raise AssertionError("transform run did not finish")
+
+
+def test_missing_settings_belong_to_the_plugin_that_declares_them(paths: Paths) -> None:
+    _write_keyed_plugin(paths.plugins_dir, "sh")
+    _write_keyed_plugin(paths.plugins_dir, "shodan")
+
+    with TestClient(create_app(paths)) as client:
+        client.app.state.secret_store = MemorySecretStore()
+        response = client.get("/api/plugins")
+        assert response.status_code == 200
+        plugins = {item["id"]: item for item in response.json()["plugins"]}
+
+    assert plugins["sh"]["missing_settings"] == ["sh.api_key"]
+    assert plugins["shodan"]["missing_settings"] == ["shodan.api_key"]
+    assert "shodan.api_key" not in plugins["sh"]["missing_settings"]
+
+
+def _write_keyed_plugin(plugins_dir: Path, plugin_id: str) -> None:
+    folder = plugins_dir / plugin_id
+    folder.mkdir(parents=True)
+    (folder / "plugin.json").write_text(
+        json.dumps(
+            {
+                "id": plugin_id,
+                "name": f"{plugin_id} plugin",
+                "version": "1.0.0",
+                "command": ["{python}", "plugin.py"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    describe = (
+        "import json\n"
+        "print(json.dumps({\n"
+        f'    "plugin_id": "{plugin_id}",\n'
+        '    "version": "1.0.0",\n'
+        '    "entities": [],\n'
+        '    "transforms": [],\n'
+        '    "settings": [{"key": "api_key", "label": "API Key", "required": True,'
+        ' "secret": True}],\n'
+        "}))\n"
+    )
+    (folder / "plugin.py").write_text(describe, encoding="utf-8")
 
 
 def test_missing_resources_answer_with_one_error_shape(paths: Paths) -> None:

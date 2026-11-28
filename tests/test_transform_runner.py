@@ -46,6 +46,14 @@ if "--describe" in sys.argv:
             "output_type_ids": ["domain"],
             "timeout_seconds": 5,
             "settings": ["api_key"],
+        }, {
+            "transform_id": "domain_to_dns",
+            "label": "Domain to DNS",
+            "source_id": "fake_source",
+            "input_type_ids": ["domain"],
+            "output_type_ids": ["dns_record"],
+            "timeout_seconds": 5,
+            "settings": ["api_key"],
         }],
         "settings": [{"key": "api_key", "label": "API Key", "required": True, "secret": True}],
     }))
@@ -54,6 +62,7 @@ if "--describe" in sys.argv:
 request = json.load(sys.stdin)
 entity = request["entity"]
 mode = os.environ.get("FAKE_MODE", "ok")
+transform_id = request["transform_id"]
 
 if mode == "timeout":
     time.sleep(30)
@@ -72,6 +81,41 @@ elif mode == "bad_ref":
 elif mode == "ghost_type":
     print(json.dumps({
         "entities": [{"ref": "e1", "type_id": "ghost_type", "value": "out.example"}],
+        "edges": [],
+    }))
+elif mode == "dynamic_property":
+    print(json.dumps({
+        "entities": [{
+            "ref": "e1",
+            "type_id": "domain",
+            "value": "out.example",
+            "properties": {"observed": {"nested": [1, 2, {"deep": True}]}},
+        }],
+        "edges": [],
+    }))
+elif mode == "infinite_property":
+    sys.stdout.write(
+        '{"entities": [{"ref": "e1", "type_id": "domain", "value": "out.example",'
+        ' "properties": {"score": 1e400}}], "edges": []}'
+    )
+elif mode == "declared_property":
+    print(json.dumps({
+        "entities": [{
+            "ref": "e1",
+            "type_id": "dns_record",
+            "value": "out.example",
+            "properties": {"record_type": "A", "value": "192.0.2.1"},
+        }],
+        "edges": [],
+    }))
+elif mode == "undeclared_property":
+    print(json.dumps({
+        "entities": [{
+            "ref": "e1",
+            "type_id": "dns_record",
+            "value": "out.example",
+            "properties": {"surprise": "value"},
+        }],
         "edges": [],
     }))
 else:
@@ -316,6 +360,102 @@ async def test_missing_required_setting_disables_the_transform(
 
         with pytest.raises(ConflictError, match="fake.api_key"):
             await service.start_run(investigation.id, source.id, "domain_to_record")
+    finally:
+        await database.close()
+
+
+async def test_dynamic_properties_are_kept_when_the_type_declares_none(
+    paths: Paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Dynamic test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+        monkeypatch.setenv("FAKE_MODE", "dynamic_property")
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.SUCCEEDED
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        observed = next(
+            observation for observation in snapshot.observations if observation.entity_id
+        )
+        assert observed.properties == {"observed": {"nested": [1, 2, {"deep": True}]}}
+    finally:
+        await database.close()
+
+
+async def test_a_property_that_json_cannot_carry_is_rejected(
+    paths: Paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Invalid JSON test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+        monkeypatch.setenv("FAKE_MODE", "infinite_property")
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.FAILED
+        assert finished.error_code == "invalid_result"
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {"seed.example"}
+        assert snapshot.observations == ()
+    finally:
+        await database.close()
+
+
+async def test_declared_property_specs_stay_strict(
+    paths: Paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Declared test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+        monkeypatch.setenv("FAKE_MODE", "declared_property")
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_dns")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.SUCCEEDED
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        observed = next(
+            observation for observation in snapshot.observations if observation.entity_id
+        )
+        assert observed.properties == {"record_type": "A", "value": "192.0.2.1"}
+
+        monkeypatch.setenv("FAKE_MODE", "undeclared_property")
+        second = await service.start_run(investigation.id, source.id, "domain_to_dns")
+        rejected = await _wait_for_run(RunRepository(database), second.id)
+
+        assert rejected.status is RunStatus.FAILED
+        assert rejected.error_code == "invalid_result"
     finally:
         await database.close()
 

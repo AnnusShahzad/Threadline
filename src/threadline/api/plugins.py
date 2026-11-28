@@ -101,7 +101,11 @@ def _plugin_list(registry: PluginRegistry, secrets: Secrets) -> PluginListRespon
             _plugin_response(
                 record,
                 configured,
-                [setting_id for setting_id in missing if setting_id.startswith(record.plugin_id)],
+                [
+                    setting_id
+                    for setting_id in missing
+                    if setting_id.startswith(f"{record.plugin_id}.")
+                ],
             )
             for record in registry.plugins
         ],
