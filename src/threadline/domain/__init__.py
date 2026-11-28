@@ -4,6 +4,7 @@ from threadline.domain.errors import (
     ConflictError,
     NotFoundError,
     PluginContractError,
+    SecretStoreError,
     ThreadlineError,
     ValidationError,
 )
@@ -28,6 +29,7 @@ __all__ = [
     "PluginContractError",
     "PropertyObservation",
     "RunStatus",
+    "SecretStoreError",
     "ThreadlineError",
     "TransformResultPersistence",
     "TransformRun",

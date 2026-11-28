@@ -21,3 +21,7 @@ class ValidationError(ThreadlineError):
 
 class PluginContractError(ThreadlineError):
     """Plugin metadata or output violates the public plugin contract."""
+
+
+class SecretStoreError(ThreadlineError):
+    """The operating system credential service cannot store or read secrets."""
