@@ -7,9 +7,16 @@ hang Threadline, flood memory, or leave orphaned children behind.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import contextlib
+import os
+import signal
+from typing import TypedDict
 
 import psutil
+
+# Grace period between SIGTERM and SIGKILL. Short enough that a stuck plugin
+# cannot burn the shutdown budget.
+TERMINATE_GRACE_SECONDS = 1.0
 
 
 class ProcessLimitError(RuntimeError):
@@ -18,6 +25,25 @@ class ProcessLimitError(RuntimeError):
 
 class ProcessTimeoutError(RuntimeError):
     """A child process did not finish before its deadline."""
+
+    def __init__(self, message: str, stderr: str = "") -> None:
+        super().__init__(message)
+        self.stderr = stderr
+
+
+class SpawnOptions(TypedDict, total=False):
+    """Process options shared by plugin subprocesses."""
+
+    start_new_session: bool
+
+
+def spawn_kwargs() -> SpawnOptions:
+    """Return spawn options that put the child in its own process group."""
+    if os.name == "posix":
+        # A new session gives the child its own process group, so the whole tree
+        # can be signalled even when a grandchild survives the parent.
+        return {"start_new_session": True}
+    return {}
 
 
 async def capture_output(
@@ -29,62 +55,55 @@ async def capture_output(
 ) -> tuple[bytes, str]:
     """Read bounded stdout and stderr, killing the child when it overruns.
 
-    The reads are shielded from the deadline so a killed child can still drain
-    its pipes; no transport is left behind when the child exits.
+    Pipe readers run independently so diagnostics arrive before the deadline.
+    When the deadline passes, the tree is killed and readers are cancelled:
+    a detached grandchild must not keep the capture open forever.
     """
-    stdout_task = asyncio.create_task(read_bounded(process.stdout, stdout_limit))
-    stderr_task = asyncio.create_task(read_bounded(process.stderr, stderr_limit, truncate=True))
+    stdout_chunks: list[bytes] = []
+    stderr_chunks: list[bytes] = []
+    stdout_task = asyncio.create_task(_pump(process.stdout, stdout_limit, stdout_chunks))
+    stderr_task = asyncio.create_task(
+        _pump(process.stderr, stderr_limit, stderr_chunks, truncate=True)
+    )
     gathered = asyncio.gather(stdout_task, stderr_task)
+    deadline = asyncio.get_running_loop().time() + timeout
     try:
-        stdout, stderr = await asyncio.wait_for(asyncio.shield(gathered), timeout=timeout)
+        await asyncio.wait_for(asyncio.shield(gathered), timeout=timeout)
+        remaining = max(deadline - asyncio.get_running_loop().time(), 0.0)
+        await asyncio.wait_for(process.wait(), timeout=remaining)
+    except asyncio.CancelledError:
+        await terminate_process_tree(process)
+        await _abort_reads(stdout_task, stderr_task)
+        raise
     except TimeoutError:
         await terminate_process_tree(process)
-        await _settle(gathered)
+        await _abort_reads(stdout_task, stderr_task)
         raise ProcessTimeoutError(
-            f"child process did not finish within {timeout} seconds"
+            f"child process did not finish within {timeout} seconds",
+            stderr=_decode(stderr_chunks),
         ) from None
     except ProcessLimitError:
         await terminate_process_tree(process)
-        await _drain(process)
-        stderr_task.cancel()
-        await _settle(gathered)
+        await _abort_reads(stdout_task, stderr_task)
         raise
-    await process.wait()
-    return stdout, stderr.decode("utf-8", errors="replace")
+    return b"".join(stdout_chunks), _decode(stderr_chunks)
 
 
-async def _drain(process: asyncio.subprocess.Process) -> None:
-    """Read the rest of the child output so no pipe outlives the event loop."""
-    for stream in (process.stdout, process.stderr):
-        if stream is None:
-            continue
-        try:
-            await asyncio.wait_for(read_bounded(stream, 64 * 1024, truncate=True), timeout=1)
-        except (TimeoutError, asyncio.LimitOverrunError, ValueError):
-            continue
-
-
-async def _settle(gathered: asyncio.Future[tuple[bytes, bytes]]) -> None:
-    try:
-        await gathered
-    except ProcessLimitError:
-        return
-
-
-async def read_bounded(
+async def _pump(
     stream: asyncio.StreamReader | None,
     limit: int,
+    sink: list[bytes],
     *,
     truncate: bool = False,
-) -> bytes:
-    """Read at most ``limit`` bytes from a child stream.
+) -> None:
+    """Read at most ``limit`` bytes into ``sink``.
 
     With ``truncate`` the surplus is discarded, which keeps diagnostics bounded
     without failing the run. Otherwise the surplus raises ``ProcessLimitError``.
+    Chunks already read stay in ``sink`` when the task is cancelled.
     """
     if stream is None:
-        return b""
-    chunks: list[bytes] = []
+        return
     total = 0
     while True:
         chunk = await stream.read(64 * 1024)
@@ -92,49 +111,73 @@ async def read_bounded(
             break
         total += len(chunk)
         if total <= limit:
-            chunks.append(chunk)
+            sink.append(chunk)
             continue
         if not truncate:
             raise ProcessLimitError(f"child process wrote more than {limit} bytes")
         keep = max(limit - (total - len(chunk)), 0)
         if keep:
-            chunks.append(chunk[:keep])
-    return b"".join(chunks)
+            sink.append(chunk[:keep])
+
+
+def _decode(chunks: list[bytes]) -> str:
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+async def _abort_reads(*tasks: asyncio.Task[None]) -> None:
+    """Cancel the pipe readers and collect their outcomes without waiting."""
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def terminate_process_tree(process: asyncio.subprocess.Process) -> None:
-    """Terminate the child and its descendants, then wait for the child to exit."""
-    _signal_tree(process, _terminate)
+    """Terminate the child and its descendants, then wait briefly for the exit."""
+    descendants = _descendant_pids(process.pid)
+    _signal_tree(process.pid, descendants, signal.SIGTERM)
     try:
-        await asyncio.wait_for(process.wait(), timeout=5)
+        await asyncio.wait_for(process.wait(), timeout=TERMINATE_GRACE_SECONDS)
     except TimeoutError:
-        _signal_tree(process, _kill)
-        await process.wait()
+        _signal_tree(process.pid, descendants, signal.SIGKILL)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(process.wait(), timeout=TERMINATE_GRACE_SECONDS)
 
 
-def _terminate(process: psutil.Process) -> None:
-    process.terminate()
-
-
-def _kill(process: psutil.Process) -> None:
-    process.kill()
-
-
-def _signal_tree(
-    process: asyncio.subprocess.Process,
-    action: Callable[[psutil.Process], None],
-) -> None:
-    """Signal descendants before the parent so a child cannot outlive its parent."""
+def _descendant_pids(pid: int) -> tuple[int, ...]:
+    """Capture descendants before killing their parent, so none get reparented away."""
     try:
-        parent = psutil.Process(process.pid)
-    except psutil.NoSuchProcess:
+        parent = psutil.Process(pid)
+        return tuple(child.pid for child in parent.children(recursive=True))
+    except (psutil.Error, OSError):
+        return ()
+
+
+def _signal_tree(pid: int, descendants: tuple[int, ...], sig: int) -> None:
+    """Signal the process group of ``pid`` and every descendant of it."""
+    for descendant in (*descendants, *_descendant_pids(pid)):
+        _signal_pid(descendant, sig)
+    _signal_group(pid, sig)
+    _signal_pid(pid, sig)
+
+
+def _signal_pid(pid: int, sig: int) -> None:
+    try:
+        os.kill(pid, sig)
+    except (ProcessLookupError, PermissionError):
         return
-    for child in parent.children(recursive=True):
-        try:
-            action(child)
-        except psutil.NoSuchProcess:
-            continue
+
+
+def _signal_group(pid: int, sig: int) -> None:
+    """Signal the process group of ``pid``; never the caller's own group."""
+    if os.name != "posix":
+        return
     try:
-        action(parent)
-    except psutil.NoSuchProcess:
+        group = os.getpgid(pid)
+    except (ProcessLookupError, PermissionError):
+        return
+    if group == os.getpgid(0):
+        return
+    try:
+        os.killpg(group, sig)
+    except (ProcessLookupError, PermissionError):
         return

@@ -20,6 +20,7 @@ from threadline.plugins.process import (
     ProcessLimitError,
     ProcessTimeoutError,
     capture_output,
+    spawn_kwargs,
 )
 from threadline_sdk import PropertySpec, SettingSpec
 
@@ -185,13 +186,17 @@ async def describe_plugin(
 ) -> PluginDescription:
     """Run ``command --describe`` in the plugin folder and read its metadata."""
     command = [*manifest.command, "--describe"]
-    process = await asyncio.create_subprocess_exec(
-        *command,
-        cwd=folder,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            cwd=folder,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **spawn_kwargs(),
+        )
+    except OSError as error:
+        raise PluginContractError(f"plugin command could not be started: {error}") from error
     try:
         stdout, stderr = await capture_output(
             process,
@@ -199,9 +204,10 @@ async def describe_plugin(
             stderr_limit=64 * 1024,
             timeout=describe_timeout,
         )
-    except ProcessTimeoutError:
+    except ProcessTimeoutError as error:
+        diagnostic = f": {error.stderr}" if error.stderr else ""
         raise PluginContractError(
-            f"plugin describe timed out after {describe_timeout:g} seconds"
+            f"plugin describe timed out after {describe_timeout:g} seconds{diagnostic}"
         ) from None
     except ProcessLimitError:
         raise PluginContractError(

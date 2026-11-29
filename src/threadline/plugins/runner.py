@@ -30,6 +30,7 @@ from threadline.plugins.process import (
     ProcessLimitError,
     ProcessTimeoutError,
     capture_output,
+    spawn_kwargs,
     terminate_process_tree,
 )
 from threadline.plugins.rate_limit import SourceRateLimiter
@@ -91,10 +92,17 @@ class TransformRunner:
 
     async def shutdown(self) -> None:
         """Kill every running child process."""
-        for process in list(self._active):
-            await terminate_process_tree(process)
+        processes = list(self._active)
+        if processes:
+            await asyncio.gather(
+                *(terminate_process_tree(process) for process in processes),
+                return_exceptions=True,
+            )
 
     async def _execute(self, request: TransformRunRequest) -> TransformResult:
+        timeout = min(request.timeout_seconds, MAX_TIMEOUT_SECONDS)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
         process = await asyncio.create_subprocess_exec(
             *request.plugin.command,
             cwd=request.plugin.directory,
@@ -102,17 +110,43 @@ class TransformRunner:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=build_environment(request.settings),
+            **spawn_kwargs(),
         )
         self._active.add(process)
+        capture_task = asyncio.create_task(self._capture(process, deadline))
         try:
-            await self._send_entity(process, request)
-            stdout, stderr = await self._capture(process, request)
+            await self._send_entity(process, request, deadline)
+            stdout, stderr = await capture_task
         except asyncio.CancelledError:
-            # A cancelled run must not leave its child process behind.
+            capture_task.cancel()
+            await asyncio.gather(capture_task, return_exceptions=True)
             with contextlib.suppress(Exception):
                 await terminate_process_tree(process)
             raise
+        except TransformExecutionError as error:
+            await terminate_process_tree(process)
+            stderr = await _captured_stderr(capture_task)
+            raise TransformExecutionError(error.code, error.message, stderr) from None
+        except ProcessTimeoutError as error:
+            raise TransformExecutionError(
+                "timeout",
+                f"transform timed out after {timeout} seconds",
+                redact(error.stderr, request.settings.values()),
+            ) from None
+        except ProcessLimitError:
+            raise TransformExecutionError(
+                "output_limit", f"transform wrote more than {MAX_OUTPUT_BYTES} bytes to stdout"
+            ) from None
         finally:
+            if not capture_task.done():
+                capture_task.cancel()
+                await asyncio.gather(capture_task, return_exceptions=True)
+            if process.stdin is not None:
+                process.stdin.close()
+                with contextlib.suppress(TimeoutError, BrokenPipeError, ConnectionResetError):
+                    await asyncio.wait_for(process.stdin.wait_closed(), timeout=0.5)
+            # Let the subprocess transport finish closing its pipes before loop teardown.
+            await asyncio.sleep(0)
             self._active.discard(process)
 
         diagnostic = redact(stderr, request.settings.values())
@@ -128,6 +162,7 @@ class TransformRunner:
         self,
         process: asyncio.subprocess.Process,
         request: TransformRunRequest,
+        deadline: float,
     ) -> None:
         payload = json.dumps(
             {
@@ -145,34 +180,32 @@ class TransformRunner:
             return
         try:
             process.stdin.write(payload.encode("utf-8"))
-            await process.stdin.drain()
+            # A plugin that never reads its input leaves the pipe buffer full;
+            # the write must not outlive the run deadline.
+            remaining = max(deadline - asyncio.get_running_loop().time(), 0.0)
+            await asyncio.wait_for(process.stdin.drain(), timeout=remaining)
         except (BrokenPipeError, ConnectionResetError):
             # The plugin may exit before reading its input; the exit code reports it.
             return
+        except TimeoutError:
+            raise TransformExecutionError(
+                "timeout", "plugin did not read its input before the deadline"
+            ) from None
         finally:
             process.stdin.close()
 
     async def _capture(
         self,
         process: asyncio.subprocess.Process,
-        request: TransformRunRequest,
+        deadline: float,
     ) -> tuple[bytes, str]:
-        timeout = min(request.timeout_seconds, MAX_TIMEOUT_SECONDS)
-        try:
-            return await capture_output(
-                process,
-                stdout_limit=MAX_OUTPUT_BYTES,
-                stderr_limit=64 * 1024,
-                timeout=timeout,
-            )
-        except ProcessTimeoutError:
-            raise TransformExecutionError(
-                "timeout", f"transform timed out after {timeout} seconds"
-            ) from None
-        except ProcessLimitError:
-            raise TransformExecutionError(
-                "output_limit", f"transform wrote more than {MAX_OUTPUT_BYTES} bytes to stdout"
-            ) from None
+        remaining = max(deadline - asyncio.get_running_loop().time(), 0.0)
+        return await capture_output(
+            process,
+            stdout_limit=MAX_OUTPUT_BYTES,
+            stderr_limit=64 * 1024,
+            timeout=remaining,
+        )
 
     def _parse_result(self, stdout: bytes, request: TransformRunRequest) -> TransformResult:
         try:
@@ -329,6 +362,17 @@ def build_environment(settings: Mapping[str, str]) -> dict[str, str]:
     for key, value in settings.items():
         environment[f"{SETTING_ENV_PREFIX}{key.upper()}"] = value
     return environment
+
+
+async def _captured_stderr(task: asyncio.Task[tuple[bytes, str]]) -> str:
+    """Return stderr captured before an input deadline stopped the child."""
+    try:
+        _, stderr = await task
+    except ProcessTimeoutError as error:
+        return error.stderr
+    except (ProcessLimitError, asyncio.CancelledError):
+        return ""
+    return stderr
 
 
 def redact(text: str, secrets: Iterable[str]) -> str:

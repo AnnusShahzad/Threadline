@@ -143,11 +143,33 @@ async def test_invalid_plugin_id_is_reported(tmp_path: Path) -> None:
     assert "plugin id" in registry.plugins[0].reason
 
 
+async def test_missing_command_binary_disables_only_that_plugin(tmp_path: Path) -> None:
+    _write_plugin(tmp_path / "valid", _manifest("demo"))
+    broken = _write_plugin(tmp_path / "broken", _manifest("broken"))
+    broken_manifest = json.loads((broken / "plugin.json").read_text(encoding="utf-8"))
+    broken_manifest["command"] = ["/definitely/missing/threadline-plugin"]
+    (broken / "plugin.json").write_text(json.dumps(broken_manifest), encoding="utf-8")
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    valid = registry.find_plugin("demo")
+    broken_record = registry.find_plugin("broken")
+    assert valid is not None and valid.enabled
+    assert broken_record is not None and not broken_record.enabled
+    assert broken_record.reason is not None
+    assert "could not be started" in broken_record.reason
+
+
 async def test_description_timeout_disables_the_plugin(tmp_path: Path) -> None:
     _write_plugin(
         tmp_path / "slow",
         _manifest(),
-        script="import time\ntime.sleep(30)\n",
+        script=(
+            "import sys,time\n"
+            "sys.stderr.write('describe diagnostic')\n"
+            "sys.stderr.flush()\n"
+            "time.sleep(30)\n"
+        ),
     )
 
     registry = build_registry(await discover_plugins(tmp_path, describe_timeout=0.5))
@@ -155,6 +177,7 @@ async def test_description_timeout_disables_the_plugin(tmp_path: Path) -> None:
     record = registry.plugins[0]
     assert record.enabled is False
     assert "timed out" in record.reason
+    assert "describe diagnostic" in record.reason
 
 
 async def test_invalid_type_reference_disables_the_plugin(tmp_path: Path) -> None:

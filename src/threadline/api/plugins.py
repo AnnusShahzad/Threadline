@@ -12,7 +12,7 @@ from threadline.api.schemas import (
     SettingResponse,
     TransformResponse,
 )
-from threadline.domain import SecretStoreError
+from threadline.domain import PluginContractError, SecretStoreError
 from threadline.plugins.discovery import (
     EntityTypeMetadata,
     TransformMetadata,
@@ -125,7 +125,10 @@ async def refresh_plugins(
 ) -> PluginListResponse:
     """Discover the plugin folders again and replace the registry."""
     paths = request.app.state.paths
-    candidates = await discover_plugins(paths.plugins_dir)
+    try:
+        candidates = await discover_plugins(paths.plugins_dir)
+    except OSError as error:
+        raise PluginContractError(f"plugin folders could not be read: {error}") from error
     registry.replace(build_registry(candidates))
     return _plugin_list(registry.registry, secrets)
 

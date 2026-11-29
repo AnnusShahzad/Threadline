@@ -6,6 +6,7 @@ import json
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from threadline.config import Paths
@@ -168,3 +169,59 @@ def test_missing_resources_answer_with_one_error_shape(paths: Paths) -> None:
         assert response.json()["code"] == "not_found"
         assert "message" in response.json()
         assert response.json()["details"] == {}
+
+
+def test_settings_api_lists_stores_and_removes_values(paths: Paths) -> None:
+    _write_keyed_plugin(paths.plugins_dir, "settings")
+
+    with TestClient(create_app(paths)) as client:
+        client.app.state.secret_store = MemorySecretStore()
+        listed = client.get("/api/settings")
+        assert listed.status_code == 200
+        assert listed.json()["settings"] == [
+            {
+                "setting_id": "settings.api_key",
+                "label": "API Key",
+                "required": True,
+                "secret": True,
+                "configured": False,
+            }
+        ]
+
+        stored = client.put(
+            "/api/settings/settings.api_key",
+            json={"value": "configured-secret"},
+        )
+        assert stored.status_code == 204
+        assert client.app.state.secret_store.get("settings.api_key") == "configured-secret"
+
+        configured = client.get("/api/settings").json()["settings"][0]
+        assert configured["configured"] is True
+
+        removed = client.delete("/api/settings/settings.api_key")
+        assert removed.status_code == 204
+        assert client.app.state.secret_store.get("settings.api_key") is None
+
+
+def test_plugin_refresh_returns_registry_and_standard_json_error(
+    paths: Paths,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_keyed_plugin(paths.plugins_dir, "valid")
+
+    with TestClient(create_app(paths)) as client:
+        refreshed = client.post("/api/plugins/refresh")
+        assert refreshed.status_code == 200
+        assert [plugin["id"] for plugin in refreshed.json()["plugins"]] == ["valid"]
+
+    async def fail_discovery(_paths: Path) -> list[object]:
+        raise OSError("plugin storage is unavailable")
+
+    monkeypatch.setattr("threadline.api.plugins.discover_plugins", fail_discovery)
+    with TestClient(create_app(paths), raise_server_exceptions=False) as client:
+        failed = client.post("/api/plugins/refresh")
+
+    assert failed.status_code == 422
+    assert failed.headers["content-type"].startswith("application/json")
+    assert failed.json()["code"] == "plugin_contract"
+    assert failed.json()["details"] == {}
