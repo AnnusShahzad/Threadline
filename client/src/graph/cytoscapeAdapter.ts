@@ -1,5 +1,11 @@
 import cytoscape, { type Core, type ElementDefinition, type NodeSingular } from "cytoscape";
 import type { Edge, Entity } from "../api/types";
+import {
+  diffEdgeState,
+  diffNodeState,
+  type EdgeVisualState,
+  type NodeVisualState,
+} from "./graphDiff";
 import type { LayoutName } from "../state/appState";
 
 export type NodeSpec = {
@@ -19,6 +25,16 @@ export type EdgeSpec = {
 export type GraphSnapshotInput = {
   entities: NodeSpec[];
   edges: EdgeSpec[];
+};
+
+export type GraphApplyStats = {
+  nodes: number;
+  edges: number;
+  added: number;
+  removed: number;
+  dataWrites: number;
+  classWrites: number;
+  applyMs: number;
 };
 
 export type GraphSelection = {
@@ -65,8 +81,10 @@ export class GraphAdapter {
   private container: HTMLElement | null = null;
   private onContextMenu: ((event: MouseEvent) => void) | null = null;
   private readonly callbacks: GraphCallbacks;
-  private knownEntities = new Map<string, string>();
-  private knownEdges = new Map<string, string>();
+  private knownEntities = new Map<string, NodeVisualState & { nodeId: string }>();
+  private knownEdges = new Map<string, EdgeVisualState & { nodeId: string }>();
+  private appliedEntitySelection = new Set<string>();
+  private appliedEdgeSelection = new Set<string>();
   private suppressSelectionEvent = false;
 
   constructor(callbacks: GraphCallbacks) {
@@ -226,60 +244,97 @@ export class GraphAdapter {
   }
 
   /** Apply a snapshot with incremental add, update, and remove operations. */
-  apply(snapshot: GraphSnapshotInput): void {
+  apply(snapshot: GraphSnapshotInput): GraphApplyStats {
+    const startedAt = performance.now();
     const cy = this.cy;
     if (cy === null) {
-      return;
+      return {
+        nodes: snapshot.entities.length,
+        edges: snapshot.edges.length,
+        added: 0,
+        removed: 0,
+        dataWrites: 0,
+        classWrites: 0,
+        applyMs: 0,
+      };
     }
 
     const nextEntities = new Map(snapshot.entities.map((spec) => [spec.entity.id, spec]));
     const nextEdges = new Map(snapshot.edges.map((spec) => [spec.edge.id, spec]));
+    const removedEntityIds: string[] = [];
+    const removedEdgeIds: string[] = [];
 
-    const removedNodes: string[] = [];
-    for (const [entityId, nodeId] of this.knownEntities) {
+    for (const entityId of this.knownEntities.keys()) {
       if (!nextEntities.has(entityId)) {
-        removedNodes.push(nodeId);
+        removedEntityIds.push(entityId);
       }
     }
-    const removedEdges: string[] = [];
-    for (const [edgeId, edgeNodeId] of this.knownEdges) {
+    for (const edgeId of this.knownEdges.keys()) {
       if (!nextEdges.has(edgeId)) {
-        removedEdges.push(edgeNodeId);
+        removedEdgeIds.push(edgeId);
       }
     }
-
-    for (const nodeId of removedEdges) {
-      cy.getElementById(nodeId).remove();
-    }
-    for (const nodeId of removedNodes) {
-      cy.getElementById(nodeId).remove();
-    }
-    this.knownEntities = new Map();
-    this.knownEdges = new Map();
 
     const additions: ElementDefinition[] = [];
-    const updates: { id: string; data: Record<string, string | number> }[] = [];
+    const updates: Array<{
+      id: string;
+      data: Record<string, string>;
+      classes: Array<{ name: string; enabled: boolean }>;
+      replaceClasses?: string[];
+    }> = [];
+    const nextKnownEntities = new Map<string, NodeVisualState & { nodeId: string }>();
+    const nextKnownEdges = new Map<string, EdgeVisualState & { nodeId: string }>();
     const centre = this.viewportCentre();
-    // Existing nodes keep their positions; new nodes spiral out from the
-    // viewport centre until they find free space.
-    const occupied = cy
-      .nodes()
-      .map((node) => {
-        const position = node.position();
-        return { x: position.x, y: position.y };
-      });
+    let occupied: Array<{ x: number; y: number }> | null = null;
     let addedCount = 0;
+    let dataWrites = 0;
+    let classWrites = 0;
 
     for (const spec of snapshot.entities) {
       const nodeId = `${ENTITY_PREFIX}${spec.entity.id}`;
-      const data = {
+      const visualState: NodeVisualState = {
         label: spec.entity.value,
         icon: spec.iconUrl,
         colour: spec.colour,
+        dimmed: spec.dimmed,
+        highlighted: spec.highlighted,
       };
-      if (!cy.getElementById(nodeId).empty()) {
-        updates.push({ id: nodeId, data });
+      const classNames = [
+        ...(visualState.dimmed ? ["dimmed"] : []),
+        ...(visualState.highlighted ? ["highlighted"] : []),
+      ];
+      const previous = this.knownEntities.get(spec.entity.id);
+      const node = cy.getElementById(nodeId);
+
+      if (!node.empty() && previous !== undefined) {
+        const diff = diffNodeState(previous, visualState);
+        if (Object.keys(diff.data).length > 0) {
+          updates.push({ id: nodeId, data: diff.data, classes: diff.classes });
+          dataWrites += 1;
+        } else if (diff.classes.length > 0) {
+          updates.push({ id: nodeId, data: {}, classes: diff.classes });
+        }
+        classWrites += diff.classes.length;
+      } else if (!node.empty()) {
+        updates.push({
+          id: nodeId,
+          data: {
+            label: visualState.label,
+            icon: visualState.icon,
+            colour: visualState.colour,
+          },
+          classes: [],
+          replaceClasses: classNames,
+        });
+        dataWrites += 1;
+        classWrites += classNames.length;
       } else {
+        if (occupied === null) {
+          occupied = cy.nodes().map((existingNode) => {
+            const position = existingNode.position();
+            return { x: position.x, y: position.y };
+          });
+        }
         let offset = spiralPosition(addedCount);
         let attempt = addedCount;
         while (overlaps({ x: centre.x + offset.x, y: centre.y + offset.y }, occupied)) {
@@ -290,58 +345,109 @@ export class GraphAdapter {
         occupied.push(position);
         additions.push({
           group: "nodes",
-          data: { ...data, id: nodeId },
+          data: {
+            id: nodeId,
+            label: visualState.label,
+            icon: visualState.icon,
+            colour: visualState.colour,
+          },
           position,
+          classes: classNames,
+          selected: this.appliedEntitySelection.has(spec.entity.id),
         });
+        classWrites += classNames.length;
         addedCount = attempt + 1;
       }
-      this.knownEntities.set(spec.entity.id, nodeId);
+      nextKnownEntities.set(spec.entity.id, { ...visualState, nodeId });
     }
 
     for (const spec of snapshot.edges) {
       const edgeId = `${EDGE_PREFIX}${spec.edge.id}`;
-      const data = { label: spec.edge.label };
-      if (!cy.getElementById(edgeId).empty()) {
-        updates.push({ id: edgeId, data });
+      const visualState: EdgeVisualState = {
+        label: spec.edge.label,
+        manual: spec.manual,
+        dimmed: spec.dimmed,
+      };
+      const classNames = [
+        ...(visualState.manual ? ["manual"] : []),
+        ...(visualState.dimmed ? ["dimmed"] : []),
+      ];
+      const previous = this.knownEdges.get(spec.edge.id);
+      const edge = cy.getElementById(edgeId);
+
+      if (!edge.empty() && previous !== undefined) {
+        const diff = diffEdgeState(previous, visualState);
+        if (Object.keys(diff.data).length > 0) {
+          updates.push({ id: edgeId, data: diff.data, classes: diff.classes });
+          dataWrites += 1;
+        } else if (diff.classes.length > 0) {
+          updates.push({ id: edgeId, data: {}, classes: diff.classes });
+        }
+        classWrites += diff.classes.length;
+      } else if (!edge.empty()) {
+        updates.push({
+          id: edgeId,
+          data: { label: visualState.label },
+          classes: [],
+          replaceClasses: classNames,
+        });
+        dataWrites += 1;
+        classWrites += classNames.length;
       } else {
         additions.push({
           group: "edges",
           data: {
-            ...data,
             id: edgeId,
+            label: visualState.label,
             source: `${ENTITY_PREFIX}${spec.edge.source_id}`,
             target: `${ENTITY_PREFIX}${spec.edge.target_id}`,
           },
+          classes: classNames,
+          selected: this.appliedEdgeSelection.has(spec.edge.id),
         });
+        classWrites += classNames.length;
       }
-      this.knownEdges.set(spec.edge.id, edgeId);
+      nextKnownEdges.set(spec.edge.id, { ...visualState, nodeId: edgeId });
     }
 
-    if (additions.length > 0) {
-      cy.add(additions);
-    }
-    for (const update of updates) {
-      cy.getElementById(update.id).data(update.data);
-    }
+    cy.batch(() => {
+      for (const edgeId of removedEdgeIds) {
+        cy.getElementById(this.knownEdges.get(edgeId)?.nodeId ?? "").remove();
+        this.appliedEdgeSelection.delete(edgeId);
+      }
+      for (const entityId of removedEntityIds) {
+        cy.getElementById(this.knownEntities.get(entityId)?.nodeId ?? "").remove();
+        this.appliedEntitySelection.delete(entityId);
+      }
+      if (additions.length > 0) {
+        cy.add(additions);
+      }
+      for (const update of updates) {
+        const element = cy.getElementById(update.id);
+        if (Object.keys(update.data).length > 0) {
+          element.data(update.data);
+        }
+        if (update.replaceClasses !== undefined) {
+          element.classes(update.replaceClasses);
+        }
+        for (const classChange of update.classes) {
+          element.toggleClass(classChange.name, classChange.enabled);
+        }
+      }
+    });
 
-    this.applyClasses(snapshot);
-  }
+    this.knownEntities = nextKnownEntities;
+    this.knownEdges = nextKnownEdges;
 
-  private applyClasses(snapshot: GraphSnapshotInput): void {
-    const cy = this.cy;
-    if (cy === null) {
-      return;
-    }
-    for (const spec of snapshot.entities) {
-      const node = cy.getElementById(`${ENTITY_PREFIX}${spec.entity.id}`);
-      node.toggleClass("dimmed", spec.dimmed);
-      node.toggleClass("highlighted", spec.highlighted);
-    }
-    for (const spec of snapshot.edges) {
-      const edge = cy.getElementById(`${EDGE_PREFIX}${spec.edge.id}`);
-      edge.toggleClass("manual", spec.manual);
-      edge.toggleClass("dimmed", spec.dimmed);
-    }
+    return {
+      nodes: snapshot.entities.length,
+      edges: snapshot.edges.length,
+      added: additions.length,
+      removed: removedEntityIds.length + removedEdgeIds.length,
+      dataWrites,
+      classWrites,
+      applyMs: performance.now() - startedAt,
+    };
   }
 
   setSelection(selection: GraphSelection): void {
@@ -349,16 +455,37 @@ export class GraphAdapter {
     if (cy === null) {
       return;
     }
-    const wanted = new Set(selection.entityIds.map((id) => `${ENTITY_PREFIX}${id}`));
+    const wantedEntityIds = new Set(selection.entityIds);
+    const wantedEdgeIds = new Set(selection.edgeIds);
     this.suppressSelectionEvent = true;
-    cy.nodes().forEach((node) => {
-      if (wanted.has(node.id())) {
-        node.select();
-      } else {
-        node.unselect();
-      }
-    });
-    this.suppressSelectionEvent = false;
+    try {
+      cy.batch(() => {
+        for (const entityId of this.appliedEntitySelection) {
+          if (!wantedEntityIds.has(entityId)) {
+            cy.getElementById(`${ENTITY_PREFIX}${entityId}`).unselect();
+          }
+        }
+        for (const entityId of wantedEntityIds) {
+          if (!this.appliedEntitySelection.has(entityId)) {
+            cy.getElementById(`${ENTITY_PREFIX}${entityId}`).select();
+          }
+        }
+        for (const edgeId of this.appliedEdgeSelection) {
+          if (!wantedEdgeIds.has(edgeId)) {
+            cy.getElementById(`${EDGE_PREFIX}${edgeId}`).unselect();
+          }
+        }
+        for (const edgeId of wantedEdgeIds) {
+          if (!this.appliedEdgeSelection.has(edgeId)) {
+            cy.getElementById(`${EDGE_PREFIX}${edgeId}`).select();
+          }
+        }
+      });
+      this.appliedEntitySelection = wantedEntityIds;
+      this.appliedEdgeSelection = wantedEdgeIds;
+    } finally {
+      this.suppressSelectionEvent = false;
+    }
   }
 
   zoomIn(): void {
@@ -461,6 +588,8 @@ export class GraphAdapter {
     cy.edges(":selected").forEach((edge) => {
       edgeIds.push(edge.id().replace(EDGE_PREFIX, ""));
     });
+    this.appliedEntitySelection = new Set(entityIds);
+    this.appliedEdgeSelection = new Set(edgeIds);
     this.callbacks.onSelectionChange({ entityIds, edgeIds });
   }
 
@@ -474,5 +603,7 @@ export class GraphAdapter {
     this.cy = null;
     this.knownEntities.clear();
     this.knownEdges.clear();
+    this.appliedEntitySelection.clear();
+    this.appliedEdgeSelection.clear();
   }
 }

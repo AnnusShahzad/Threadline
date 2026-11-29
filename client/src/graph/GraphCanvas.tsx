@@ -94,7 +94,18 @@ export function GraphCanvas({
     if (!ready) {
       return;
     }
-    adapterRef.current?.apply(snapshot);
+    const stats = adapterRef.current?.apply(snapshot);
+    const surface = containerRef.current;
+    if (stats === undefined || surface === null) {
+      return;
+    }
+    surface.dataset.graphNodes = String(stats.nodes);
+    surface.dataset.graphEdges = String(stats.edges);
+    surface.dataset.graphDataWrites = String(stats.dataWrites);
+    surface.dataset.graphClassWrites = String(stats.classWrites);
+    surface.dataset.graphAdded = String(stats.added);
+    surface.dataset.graphRemoved = String(stats.removed);
+    surface.dataset.graphApplyMs = stats.applyMs.toFixed(3);
   }, [adapterRef, ready, snapshot]);
 
   useEffect(() => {
