@@ -25,6 +25,10 @@ import {
   type LogEntry,
   type PanelName,
 } from "./appState";
+import { GraphRequestGate } from "./graphRequest";
+
+const RUN_POLL_TIMEOUT_MS = 120_000;
+const RUN_POLL_INTERVAL_MS = 500;
 
 /** Commands the shell, menus, and panels invoke. */
 export type AppCommands = {
@@ -64,6 +68,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: ReactNode }): ReactNode {
   const [state, dispatch] = useReducer(appReducer, initialState);
   const stateRef = useRef(state);
+  const graphRequests = useRef(new GraphRequestGate());
   stateRef.current = state;
 
   const log = useCallback((entry: Omit<LogEntry, "id" | "at">) => {
@@ -101,16 +106,29 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
     }
   }, [fail]);
 
-  const loadGraph = useCallback(async (investigationId: string) => {
+  const loadGraph = useCallback(async (investigationId: string): Promise<GraphSnapshot | null> => {
+    const token = graphRequests.current.begin(investigationId);
+    if (token === null) {
+      return null;
+    }
     try {
-      dispatch({ kind: "graph/set", graph: await api.fetchGraph(investigationId) });
+      const graph = await api.fetchGraph(investigationId);
+      if (!graphRequests.current.accepts(token, investigationId)) {
+        return null;
+      }
+      dispatch({ kind: "graph/set", graph });
+      return graph;
     } catch (error) {
-      fail("Loading graph", error);
+      if (graphRequests.current.accepts(token, investigationId)) {
+        fail("Loading graph", error);
+      }
+      return null;
     }
   }, [fail]);
 
   const openInvestigation = useCallback(
     async (id: string) => {
+      graphRequests.current.activate(id);
       dispatch({ kind: "investigation/active", id });
       dispatch({ kind: "selection/set", entityIds: [], edgeIds: [] });
       dispatch({ kind: "graph/set", graph: { ...initialState.graph, investigation_id: id } });
@@ -150,6 +168,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
     async (id: string) => {
       try {
         await api.deleteInvestigation(id);
+        graphRequests.current.deactivate(id);
         dispatch({ kind: "investigation/remove", id });
         log({ severity: "info", message: "Deleted investigation" });
       } catch (error) {
@@ -305,14 +324,31 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
   );
 
   const pollRun = useCallback(async (runId: string): Promise<TransformRun> => {
+    const deadline = performance.now() + RUN_POLL_TIMEOUT_MS;
     for (;;) {
-      const run = await api.fetchTransformRun(runId);
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) {
+        throw new Error(`transform run ${runId} did not finish within 120 seconds`);
+      }
+      let run: TransformRun;
+      try {
+        run = await api.fetchTransformRun(runId, AbortSignal.timeout(remaining));
+      } catch (error) {
+        if (performance.now() >= deadline) {
+          throw new Error(`transform run ${runId} did not finish within 120 seconds`);
+        }
+        throw error;
+      }
       dispatch({ kind: "runs/upsert", run });
-      if (run.status === "succeeded" || run.status === "failed") {
+      const status: string = run.status;
+      if (status === "succeeded" || status === "failed") {
         return run;
       }
+      if (status !== "queued" && status !== "running") {
+        throw new Error(`transform run ${runId} has unknown status ${status}`);
+      }
       await new Promise((resolve) => {
-        window.setTimeout(resolve, 500);
+        window.setTimeout(resolve, Math.min(RUN_POLL_INTERVAL_MS, remaining));
       });
     }
   }, []);
@@ -333,17 +369,23 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
         log({ severity: "info", message: `Queued transform ${transformId}`, runId: accepted.run_id });
         const run = await pollRun(accepted.run_id);
         if (run.status === "failed") {
+          const reason = run.error_message ?? run.error_code ?? "unknown error";
           log({
-            severity: "error",
-            message: `Transform ${transformId} failed: ${run.error_message ?? run.error_code ?? "unknown error"}`,
+            severity: run.error_code === "interrupted" ? "warning" : "error",
+            message:
+              run.error_code === "interrupted"
+                ? `Transform ${transformId} was interrupted: ${reason}`
+                : `Transform ${transformId} failed: ${reason}`,
             pluginId: run.plugin_id,
             runId: run.id,
           });
           return;
         }
         const before = new Set(stateRef.current.graph.entities.map((entity) => entity.id));
-        const graph: GraphSnapshot = await api.fetchGraph(id);
-        dispatch({ kind: "graph/set", graph });
+        const graph = await loadGraph(id);
+        if (graph === null) {
+          return;
+        }
         const added = graph.entities
           .filter((entity) => !before.has(entity.id))
           .map((entity) => entity.id);
@@ -359,7 +401,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
         fail("Running transform", error);
       }
     },
-    [fail, log, pollRun],
+    [fail, loadGraph, log, pollRun],
   );
 
   const setLayout = useCallback((layout: LayoutName) => {

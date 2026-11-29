@@ -157,8 +157,8 @@ export function startTransformRun(body: {
   });
 }
 
-export function fetchTransformRun(runId: string): Promise<TransformRun> {
-  return request<TransformRun>(`/api/transform-runs/${runId}`);
+export function fetchTransformRun(runId: string, signal?: AbortSignal): Promise<TransformRun> {
+  return request<TransformRun>(`/api/transform-runs/${runId}`, { signal });
 }
 
 export function listSettings(): Promise<SettingsList> {

@@ -27,7 +27,10 @@ export function applicableTransforms(
   const result: ApplicableTransform[] = [];
   for (const plugin of plugins) {
     for (const transform of plugin.transforms) {
-      if (!transform.input_type_ids.includes(entityTypeId)) {
+      if (
+        transform.input_type_ids.length > 0 &&
+        !transform.input_type_ids.includes(entityTypeId)
+      ) {
         continue;
       }
       const missingSettings = plugin.missing_settings.filter((settingId) =>

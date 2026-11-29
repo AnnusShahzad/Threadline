@@ -3,17 +3,17 @@ import { LUCIDE_ICON_NODES, type IconNode } from "./lucideIconData";
 const FALLBACK_ICON = "circle-help";
 
 /** Built-in entity types keep their icon even when the registry omits them. */
-const BUILTIN_ICONS: Record<string, string> = {
-  domain: "globe",
-  ipv4_address: "network",
-  ipv6_address: "network",
-  dns_record: "file-text",
-  email_address: "mail",
-  url: "link",
-  username: "at-sign",
-  person: "user-round",
-  organization: "building-2",
-};
+const BUILTIN_ICONS = new Map<string, string>([
+  ["domain", "globe"],
+  ["ipv4_address", "network"],
+  ["ipv6_address", "network"],
+  ["dns_record", "file-text"],
+  ["email_address", "mail"],
+  ["url", "link"],
+  ["username", "at-sign"],
+  ["person", "user-round"],
+  ["organization", "building-2"],
+]);
 
 const ALLOWED_ELEMENTS = new Set([
   "circle",
@@ -28,14 +28,10 @@ const ALLOWED_ELEMENTS = new Set([
 const cache = new Map<string, string>();
 
 function iconNameFor(typeId: string, declaredIcon: string | undefined): string {
-  if (declaredIcon !== undefined && declaredIcon in LUCIDE_ICON_NODES) {
+  if (declaredIcon !== undefined && LUCIDE_ICON_NODES.has(declaredIcon)) {
     return declaredIcon;
   }
-  const builtin = BUILTIN_ICONS[typeId];
-  if (builtin !== undefined) {
-    return builtin;
-  }
-  return FALLBACK_ICON;
+  return BUILTIN_ICONS.get(typeId) ?? FALLBACK_ICON;
 }
 
 /** Numeric character references keep the markup safe inside a quoted attribute. */
@@ -82,21 +78,21 @@ export function iconDataUrl(typeId: string, declaredIcon?: string, stroke: strin
   if (cached !== undefined) {
     return cached;
   }
-  const nodes = LUCIDE_ICON_NODES[name] ?? LUCIDE_ICON_NODES[FALLBACK_ICON] ?? [];
+  const nodes = LUCIDE_ICON_NODES.get(name) ?? LUCIDE_ICON_NODES.get(FALLBACK_ICON) ?? [];
   const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(renderIcon(nodes, stroke))}`;
   cache.set(key, url);
   return url;
 }
 
 /** Icon colour by entity category, so types read apart at a glance. */
-const CATEGORY_COLOURS: Record<string, string> = {
-  network: "#38bdf8",
-  people: "#a78bfa",
-  infrastructure: "#f59e0b",
-  security: "#f87171",
-};
+const CATEGORY_COLOURS = new Map<string, string>([
+  ["network", "#38bdf8"],
+  ["people", "#a78bfa"],
+  ["infrastructure", "#f59e0b"],
+  ["security", "#f87171"],
+]);
 
 export function colourForCategory(category: string): string {
-  return CATEGORY_COLOURS[category.toLowerCase()] ?? "#38bdf8";
+  return CATEGORY_COLOURS.get(category.toLowerCase()) ?? "#38bdf8";
 }
 
