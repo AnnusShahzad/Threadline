@@ -95,4 +95,3 @@ const CATEGORY_COLOURS = new Map<string, string>([
 export function colourForCategory(category: string): string {
   return CATEGORY_COLOURS.get(category.toLowerCase()) ?? "#38bdf8";
 }
-
