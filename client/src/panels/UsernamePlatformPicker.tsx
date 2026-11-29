@@ -6,7 +6,6 @@ import {
   type UsernamePlatformId,
   type UsernamePlatformSelection,
 } from "../platforms";
-import "../styles/platforms.css";
 
 export type UsernamePlatformPickerProps = {
   value: UsernamePlatformSelection | null;

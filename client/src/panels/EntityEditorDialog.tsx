@@ -133,7 +133,10 @@ export function EntityEditorDialog({
           />
         </label>
         {showPlatform ? (
-          <UsernamePlatformPicker value={platform} onChange={setPlatform} />
+          <UsernamePlatformPicker
+            value={platform}
+            onChange={(selection) => setPlatform(selection)}
+          />
         ) : null}
       </form>
     </Dialog>
