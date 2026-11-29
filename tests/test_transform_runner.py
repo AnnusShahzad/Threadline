@@ -84,6 +84,17 @@ elif mode == "secret_value":
         }],
         "edges": [],
     }))
+elif mode == "secret_unknown_key":
+    print(json.dumps({os.environ["THREADLINE_SETTING_API_KEY"]: "value"}))
+elif mode == "secret_unknown_ref":
+    print(json.dumps({
+        "entities": [{"ref": "e1", "type_id": "domain", "value": "safe.example"}],
+        "edges": [{
+            "source_ref": "e1",
+            "target_ref": os.environ["THREADLINE_SETTING_API_KEY"],
+            "label": "linked",
+        }],
+    }))
 elif mode == "secret_property":
     print(json.dumps({
         "entities": [{
@@ -362,7 +373,14 @@ async def test_secret_values_are_redacted_from_the_run_log(
 
 @pytest.mark.parametrize(
     "mode",
-    ["secret_value", "secret_property", "secret_edge_label", "secret_edge_property"],
+    [
+        "secret_value",
+        "secret_property",
+        "secret_edge_label",
+        "secret_edge_property",
+        "secret_unknown_key",
+        "secret_unknown_ref",
+    ],
 )
 async def test_secret_in_parsed_output_is_rejected_without_touching_graph(
     paths: Paths,

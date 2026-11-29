@@ -209,12 +209,13 @@ class TransformRunner:
         )
 
     def _parse_result(self, stdout: bytes, request: TransformRunRequest) -> TransformResult:
+        secret_values = _secret_values(request)
         try:
             document = json.loads(stdout.decode("utf-8"), parse_constant=_reject_constant)
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
-            raise TransformExecutionError(
-                "invalid_result", f"transform output is not valid JSON: {error}"
-            ) from None
+            message = redact(f"transform output is not valid JSON: {error}", secret_values)
+            raise TransformExecutionError("invalid_result", message) from None
+        _reject_secret_document(document, secret_values)
         if not isinstance(document, dict):
             raise TransformExecutionError(
                 "invalid_result", "transform output must be a JSON object"
@@ -226,36 +227,7 @@ class TransformRunner:
             )
         entities = self._parse_entities(document.get("entities", []), request)
         edges = self._parse_edges(document.get("edges", []), entities, request)
-        result = TransformResult(entities=entities, edges=edges)
-        self._reject_secret_echo(result, request)
-        return result
-
-    def _reject_secret_echo(self, result: TransformResult, request: TransformRunRequest) -> None:
-        """Fail the run when the plugin echoed a configured secret into its output.
-
-        The output never reaches the graph, so a secret cannot be read back through
-        the API or the canvas.
-        """
-        secret_values = tuple(
-            request.settings[setting.key]
-            for setting in request.plugin.settings
-            if setting.secret and setting.key in request.settings
-        )
-        for secret in secret_values:
-            if not secret:
-                continue
-            for entity in result.entities:
-                if secret in entity.value or _contains_secret(entity.properties, secret):
-                    raise TransformExecutionError(
-                        "secret_exposed",
-                        "transform output contains a configured secret value",
-                    )
-            for edge in result.edges:
-                if secret in edge.label or _contains_secret(edge.properties, secret):
-                    raise TransformExecutionError(
-                        "secret_exposed",
-                        "transform output contains a configured secret value",
-                    )
+        return TransformResult(entities=entities, edges=edges)
 
     def _parse_entities(
         self,
@@ -450,6 +422,25 @@ def _require_text(value: Any, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise TransformExecutionError("invalid_result", f"{name} must be a non-empty string")
     return value.strip()
+
+
+def _secret_values(request: TransformRunRequest) -> tuple[str, ...]:
+    """Return configured secret values declared by the selected transform."""
+    return tuple(
+        request.settings[setting.key]
+        for setting in request.plugin.settings
+        if setting.secret and setting.key in request.settings
+    )
+
+
+def _reject_secret_document(document: Any, secret_values: tuple[str, ...]) -> None:
+    """Reject a secret anywhere in parsed plugin output before validation errors."""
+    for secret in secret_values:
+        if secret and _contains_secret(document, secret):
+            raise TransformExecutionError(
+                "secret_exposed",
+                "transform output contains a configured secret value",
+            )
 
 
 def _contains_secret(value: Any, secret: str) -> bool:
