@@ -86,6 +86,8 @@ async def capture_output(
         await terminate_process_tree(process)
         await _abort_reads(stdout_task, stderr_task)
         raise
+    finally:
+        await close_process_transport(process)
     return b"".join(stdout_chunks), _decode(stderr_chunks)
 
 
@@ -129,6 +131,15 @@ async def _abort_reads(*tasks: asyncio.Task[None]) -> None:
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def close_process_transport(process: asyncio.subprocess.Process) -> None:
+    """Close subprocess pipes before the event loop is torn down."""
+    transport = getattr(process, "_transport", None)
+    if transport is None:
+        return
+    transport.close()
+    await asyncio.sleep(0)
 
 
 async def terminate_process_tree(process: asyncio.subprocess.Process) -> None:

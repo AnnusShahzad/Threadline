@@ -15,6 +15,7 @@ from threadline.plugins.discovery import TransformMetadata
 from threadline.plugins.process import (
     ProcessTimeoutError,
     capture_output,
+    close_process_transport,
     spawn_kwargs,
 )
 from threadline.plugins.rate_limit import SourceRateLimiter
@@ -152,6 +153,7 @@ async def test_process_group_does_not_kill_the_test_runner() -> None:
 
     assert os.getpgid(process.pid) != os.getpgid(0)
     await process.wait()
+    await close_process_transport(process)
 
 
 async def test_stdin_drain_deadline_kills_plugin_and_releases_semaphore(

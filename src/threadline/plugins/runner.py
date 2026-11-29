@@ -30,6 +30,7 @@ from threadline.plugins.process import (
     ProcessLimitError,
     ProcessTimeoutError,
     capture_output,
+    close_process_transport,
     spawn_kwargs,
     terminate_process_tree,
 )
@@ -145,8 +146,8 @@ class TransformRunner:
                 process.stdin.close()
                 with contextlib.suppress(TimeoutError, BrokenPipeError, ConnectionResetError):
                     await asyncio.wait_for(process.stdin.wait_closed(), timeout=0.5)
-            # Let the subprocess transport finish closing its pipes before loop teardown.
-            await asyncio.sleep(0)
+            # Close pipes before the event loop is torn down.
+            await close_process_transport(process)
             self._active.discard(process)
 
         diagnostic = redact(stderr, request.settings.values())
