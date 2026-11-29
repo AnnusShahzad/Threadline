@@ -4,7 +4,7 @@ import type { Entity, JsonProperties } from "../api/types";
 import { Dialog } from "../app/Dialog";
 import { useApp } from "../state/AppContext";
 import type { UsernamePlatformSelection } from "../platforms";
-import "../styles/entityEditor.css";
+import { UsernamePlatformPicker } from "./UsernamePlatformPicker";
 
 export type EntityEditorTarget =
   | { mode: "create"; typeId: string; position?: { x: number; y: number } }
@@ -19,13 +19,12 @@ export type EntityEditorDialogProps = {
 
 /** Analyst properties a username carries with its platform identity. */
 function platformProperties(platform: UsernamePlatformSelection | null): JsonProperties {
-  if (platform === null || platform.platform.trim() === "") {
+  if (platform === null) {
     return {};
   }
-  const properties: JsonProperties = { platform: platform.platform.trim() };
-  const profileUrl = platform.profileUrl?.trim() ?? "";
-  if (profileUrl !== "") {
-    properties.profile_url = profileUrl;
+  const properties: JsonProperties = { platform: platform.platform };
+  if (platform.profileUrl !== null) {
+    properties.profile_url = platform.profileUrl;
   }
   return properties;
 }
@@ -134,39 +133,7 @@ export function EntityEditorDialog({
           />
         </label>
         {showPlatform ? (
-          <fieldset className="entity-editor__platform">
-            <legend>Platform identity</legend>
-            <label className="field">
-              Platform
-              <input
-                type="text"
-                value={platform?.platform ?? ""}
-                placeholder="github"
-                autoComplete="off"
-                onChange={(event) =>
-                  setPlatform({
-                    platform: event.target.value,
-                    profileUrl: platform?.profileUrl ?? "",
-                  })
-                }
-              />
-            </label>
-            <label className="field">
-              Profile URL
-              <input
-                type="url"
-                value={platform?.profileUrl ?? ""}
-                placeholder="https://github.com/handle"
-                autoComplete="off"
-                onChange={(event) =>
-                  setPlatform({
-                    platform: platform?.platform ?? "",
-                    profileUrl: event.target.value,
-                  })
-                }
-              />
-            </label>
-          </fieldset>
+          <UsernamePlatformPicker value={platform} onChange={setPlatform} />
         ) : null}
       </form>
     </Dialog>

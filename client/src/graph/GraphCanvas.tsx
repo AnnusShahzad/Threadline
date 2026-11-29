@@ -3,7 +3,8 @@ import { EntityEditorDialog, type EntityEditorTarget } from "../panels/EntityEdi
 import { useApp } from "../state/AppContext";
 import { GraphAdapter } from "./cytoscapeAdapter";
 import { readEntityDrag } from "./entityDrag";
-import { colourForCategory, iconDataUrl } from "./icons";
+import { colourForCategory } from "./icons";
+import { entityIconDataUrl } from "./entityIcon";
 
 export type ContextMenuTarget = {
   entityId: string;
@@ -92,7 +93,7 @@ export function GraphCanvas({
       const colour = colourForCategory(type?.category ?? "");
       return {
         entity,
-        iconUrl: iconDataUrl(entity.type, type?.icon, colour),
+        iconUrl: entityIconDataUrl(entity, type?.icon, colour),
         colour,
         dimmed: filtering && !matchingIds.has(entity.id),
         highlighted: highlighted.has(entity.id),

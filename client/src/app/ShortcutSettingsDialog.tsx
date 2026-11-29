@@ -9,7 +9,6 @@ import {
   normalizeKey,
 } from "../shortcuts/keys";
 import type { ShortcutCommand, ShortcutMap } from "../shortcuts/types";
-import "../styles/shortcuts.css";
 
 export type ShortcutSettingsDialogProps = {
   /** Saved bindings shown when the dialog opens. */

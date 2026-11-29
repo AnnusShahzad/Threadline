@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { entityIconDataUrl } from "../src/graph/entityIcon.ts";
+
+const username = (properties: Record<string, string>) => ({ type: "username", properties });
+
+test("username icons prefer the platform brand", () => {
+  const url = entityIconDataUrl(username({ platform: "github" }), "at-sign", "#a78bfa");
+  const svg = decodeURIComponent(url);
+  assert.ok(svg.includes("<title>GitHub</title>"));
+  assert.ok(svg.includes(`fill="#a78bfa"`));
+});
+
+test("an unknown platform falls back to the entity type icon", () => {
+  const typed = entityIconDataUrl(username({}), "at-sign", "#a78bfa");
+  const unknown = entityIconDataUrl(username({ platform: "my-own-site" }), "at-sign", "#a78bfa");
+  assert.equal(unknown, typed);
+});
+
+test("a platform without a brand mark falls back to the entity type icon", () => {
+  const typed = entityIconDataUrl(username({}), "at-sign", "#a78bfa");
+  const linkedin = entityIconDataUrl(username({ platform: "linkedin" }), "at-sign", "#a78bfa");
+  assert.equal(linkedin, typed);
+});
+
+test("other entity types ignore platform properties", () => {
+  const plain = entityIconDataUrl({ type: "domain", properties: {} }, "globe", "#38bdf8");
+  const branded = entityIconDataUrl(
+    { type: "domain", properties: { platform: "github" } },
+    "globe",
+    "#38bdf8",
+  );
+  assert.equal(branded, plain);
+});
+
+test("an unknown entity type falls back to the generic icon", () => {
+  const url = entityIconDataUrl({ type: "mystery", properties: {} }, undefined, "#38bdf8");
+  assert.equal(url, entityIconDataUrl({ type: "mystery", properties: {} }, undefined, "#38bdf8"));
+  assert.notEqual(url, entityIconDataUrl({ type: "domain", properties: {} }, "globe", "#38bdf8"));
+});

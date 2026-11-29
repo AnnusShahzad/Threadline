@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ariaKeyShortcutsFromLabel } from "../shortcuts/keys";
-import "../styles/shortcuts.css";
 
 export type MenuItem = {
   id: string;

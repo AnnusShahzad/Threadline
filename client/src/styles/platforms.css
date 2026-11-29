@@ -1,0 +1,101 @@
+/* Username platform picker. */
+
+.platform-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-small);
+  background: var(--surface-sunken);
+}
+
+.platform-picker__legend {
+  padding: 0 var(--space-1);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.platform-picker__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.platform-picker__option {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 28px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.platform-picker__option:hover {
+  background: var(--surface-hover);
+}
+
+.platform-picker__option[data-selected="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.platform-picker__option input {
+  accent-color: var(--accent);
+}
+
+.platform-picker__option input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.platform-picker__icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background-color: var(--text-secondary);
+  -webkit-mask-image: var(--platform-icon);
+  mask-image: var(--platform-icon);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+
+.platform-picker__option[data-selected="true"] .platform-picker__icon {
+  background-color: var(--accent);
+}
+
+.platform-picker__option--custom {
+  margin-top: var(--space-1);
+}
+
+.platform-picker__custom {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+}
+
+.platform-picker__empty {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.platform-picker__error {
+  margin: 0;
+  font-size: 11px;
+  color: var(--danger);
+}

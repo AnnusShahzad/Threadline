@@ -2,7 +2,6 @@ import { memo, useEffect, useRef, useState } from "react";
 import type { TransformRun } from "../api/types";
 import { RunOutputDialog } from "./RunOutputDialog";
 import { formatDuration, formatStatus } from "./runFormat";
-import "../styles/runs.css";
 
 export type RunStatusProps = {
   runs: TransformRun[];

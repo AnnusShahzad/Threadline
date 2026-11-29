@@ -8,3 +8,7 @@
 @import "./styles/shell.css";
 @import "./styles/graph.css";
 @import "./styles/panels.css";
+@import "./styles/entityEditor.css";
+@import "./styles/runs.css";
+@import "./styles/platforms.css";
+@import "./styles/shortcuts.css";

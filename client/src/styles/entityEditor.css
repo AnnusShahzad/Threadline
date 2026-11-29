@@ -15,22 +15,6 @@
   text-transform: uppercase;
 }
 
-.entity-editor__platform {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-small);
-}
-
-.entity-editor__platform legend {
-  padding: 0 var(--space-1);
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
 .palette__row {
   display: flex;
   flex-wrap: wrap;

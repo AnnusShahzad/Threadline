@@ -1,4 +1,4 @@
-import { LUCIDE_ICON_NODES, type IconNode } from "./lucideIconData";
+import { LUCIDE_ICON_NODES, type IconNode } from "./lucideIconData.ts";
 
 const FALLBACK_ICON = "circle-help";
 

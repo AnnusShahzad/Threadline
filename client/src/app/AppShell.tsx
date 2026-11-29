@@ -3,6 +3,7 @@ import { CollapsiblePaneSection } from "./CollapsiblePaneSection";
 import { LogDrawer } from "./logDrawer";
 import { MenuBar, type MenuDefinition } from "./menuBar";
 import { PaneResizer } from "./PaneResizer";
+import { ShortcutSettingsDialog } from "./ShortcutSettingsDialog";
 import {
   clampPaneWidth,
   readPaneSections,
@@ -25,6 +26,12 @@ import { PluginManager } from "../panels/PluginManager";
 import { RunStatus } from "../panels/RunStatus";
 import { SettingsDialog } from "../panels/SettingsDialog";
 import { applicableTransforms, TransformMenu } from "../panels/TransformMenu";
+import {
+  formatBinding,
+  useShortcutBindings,
+  useShortcuts,
+  type ShortcutHandlers,
+} from "../shortcuts";
 import { useApp } from "../state/AppContext";
 import type { LayoutName } from "../state/appState";
 
@@ -57,6 +64,8 @@ export function AppShell(): React.ReactElement {
   const contextMenuReturnFocusRef = useRef<HTMLElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
+  const [shortcutSettingsOpen, setShortcutSettingsOpen] = useState(false);
+  const { bindings, setBindings } = useShortcutBindings();
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
   const [linkMode, setLinkMode] = useState(false);
   const [linkSourceId, setLinkSourceId] = useState<string | null>(null);
@@ -255,6 +264,52 @@ export function AppShell(): React.ReactElement {
     [commands, selectedEntity, state.plugins],
   );
 
+  const createInvestigationWithPrompt = useCallback(() => {
+    const title = window.prompt("Investigation title");
+    if (title !== null && title.trim() !== "") {
+      void commands.createInvestigation(title.trim());
+    }
+  }, [commands]);
+
+  /** Shows the results filter, which lives in the right pane. */
+  const openFilters = useCallback(() => {
+    commands.showPanel("inspector");
+    setCollapsedSections((current) => ({ ...current, results: false }));
+  }, [commands]);
+
+  const shortcutHandlers = useMemo<ShortcutHandlers>(
+    () => ({
+      newInvestigation: createInvestigationWithPrompt,
+      openInvestigation: () => commands.showPanel("palette"),
+      addEntity: () => commands.showPanel("palette"),
+      addLink: startLink,
+      deleteSelection,
+      runTransform: () => runTransforms(false),
+      openFilters,
+      toggleLogs: () => commands.togglePanel("logs"),
+      togglePalette: () => commands.togglePanel("palette"),
+      toggleInspector: () => commands.togglePanel("inspector"),
+      openSettings: () => setSettingsOpen(true),
+      layoutGrid: () => commands.setLayout("grid"),
+      layoutConcentric: () => commands.setLayout("concentric"),
+      layoutBreadthfirst: () => commands.setLayout("breadthfirst"),
+    }),
+    [
+      commands,
+      createInvestigationWithPrompt,
+      deleteSelection,
+      openFilters,
+      runTransforms,
+      startLink,
+    ],
+  );
+
+  useShortcuts(
+    bindings,
+    shortcutHandlers,
+    !settingsOpen && !pluginManagerOpen && !shortcutSettingsOpen,
+  );
+
   const investigationTitles = useMemo(
     () => new Map(state.investigations.map((item) => [item.id, item.title])),
     [state.investigations],
@@ -269,16 +324,13 @@ export function AppShell(): React.ReactElement {
           {
             id: "file.new",
             label: "New investigation",
-            onSelect: () => {
-              const title = window.prompt("Investigation title");
-              if (title !== null && title.trim() !== "") {
-                void commands.createInvestigation(title.trim());
-              }
-            },
+            shortcutLabel: formatBinding(bindings.newInvestigation),
+            onSelect: createInvestigationWithPrompt,
           },
           {
             id: "file.open",
             label: "Open investigation",
+            shortcutLabel: formatBinding(bindings.openInvestigation),
             onSelect: () => commands.showPanel("palette"),
           },
           {
@@ -326,11 +378,22 @@ export function AppShell(): React.ReactElement {
         id: "edit",
         label: "Edit",
         items: [
-          { id: "edit.addEntity", label: "Add entity", onSelect: () => commands.showPanel("palette") },
-          { id: "edit.addLink", label: "Add link", onSelect: startLink },
+          {
+            id: "edit.addEntity",
+            label: "Add entity",
+            shortcutLabel: formatBinding(bindings.addEntity),
+            onSelect: () => commands.showPanel("palette"),
+          },
+          {
+            id: "edit.addLink",
+            label: "Add link",
+            shortcutLabel: formatBinding(bindings.addLink),
+            onSelect: startLink,
+          },
           {
             id: "edit.delete",
             label: "Delete selection",
+            shortcutLabel: formatBinding(bindings.deleteSelection),
             disabled: state.selection.entityIds.length === 0 && state.selection.edgeIds.length === 0,
             onSelect: deleteSelection,
           },
@@ -356,6 +419,7 @@ export function AppShell(): React.ReactElement {
             label: "Layout: Grid",
             checkRole: "menuitemradio",
             checked: state.layout === "grid",
+            shortcutLabel: formatBinding(bindings.layoutGrid),
             separatorBefore: true,
             onSelect: () => commands.setLayout("grid"),
           },
@@ -364,6 +428,7 @@ export function AppShell(): React.ReactElement {
             label: "Layout: Concentric",
             checkRole: "menuitemradio",
             checked: state.layout === "concentric",
+            shortcutLabel: formatBinding(bindings.layoutConcentric),
             onSelect: () => commands.setLayout("concentric"),
           },
           {
@@ -371,6 +436,7 @@ export function AppShell(): React.ReactElement {
             label: "Layout: Breadth-first",
             checkRole: "menuitemradio",
             checked: state.layout === "breadthfirst",
+            shortcutLabel: formatBinding(bindings.layoutBreadthfirst),
             onSelect: () => commands.setLayout("breadthfirst"),
           },
           {
@@ -389,6 +455,7 @@ export function AppShell(): React.ReactElement {
             label: "Toggle logs",
             checkRole: "menuitemcheckbox",
             checked: state.panels.logs,
+            shortcutLabel: formatBinding(bindings.toggleLogs),
             onSelect: () => commands.togglePanel("logs"),
           },
         ],
@@ -401,6 +468,7 @@ export function AppShell(): React.ReactElement {
             id: "transform.run",
             label: "Run transform",
             disabled: selectedEntity === undefined,
+            shortcutLabel: formatBinding(bindings.runTransform),
             onSelect: () => runTransforms(false),
           },
           {
@@ -431,7 +499,18 @@ export function AppShell(): React.ReactElement {
             label: "Refresh plugin registry",
             onSelect: () => void commands.refreshPlugins(),
           },
-          { id: "tools.settings", label: "Plugin settings", onSelect: () => setSettingsOpen(true) },
+          {
+            id: "tools.settings",
+            label: "Plugin settings",
+            shortcutLabel: formatBinding(bindings.openSettings),
+            onSelect: () => setSettingsOpen(true),
+          },
+          {
+            id: "tools.shortcuts",
+            label: "Shortcut settings",
+            separatorBefore: true,
+            onSelect: () => setShortcutSettingsOpen(true),
+          },
         ],
       },
       {
@@ -460,7 +539,9 @@ export function AppShell(): React.ReactElement {
       },
     ],
     [
+      bindings,
       commands,
+      createInvestigationWithPrompt,
       deleteSelection,
       graphCommand,
       investigationTitles,
@@ -911,6 +992,16 @@ export function AppShell(): React.ReactElement {
         onClose={() => setPluginManagerOpen(false)}
         onRefresh={() => void commands.refreshPlugins()}
       />
+
+      {shortcutSettingsOpen ? (
+        <ShortcutSettingsDialog
+          bindings={bindings}
+          onSave={(next) => {
+            setBindings(next);
+          }}
+          onClose={() => setShortcutSettingsOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }
