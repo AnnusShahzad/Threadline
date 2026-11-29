@@ -1,4 +1,9 @@
-"""Apply numbered SQL migrations, tracked in SQLite's own ``user_version``."""
+"""Apply numbered SQL migrations, tracked in SQLite's own ``user_version``.
+
+Every migration runs inside one transaction that also carries the version
+bump, so an interrupted migration leaves the database on its previous version
+and the next start resumes from there.
+"""
 
 from __future__ import annotations
 
@@ -40,15 +45,27 @@ async def _schema_version(connection: aiosqlite.Connection) -> int:
 
 
 async def _apply_one(connection: aiosqlite.Connection, version: int, migration_file: Path) -> None:
+    """Apply one migration atomically.
+
+    ``PRAGMA foreign_keys`` is ignored inside a transaction, so it is switched
+    off before the transaction opens and restored after it closes. The version
+    bump rides inside the same transaction as the schema change.
+    """
+    script = migration_file.read_text(encoding="utf-8")
     try:
-        # A migration script may toggle connection pragmas, and SQLite ignores those
-        # inside a transaction, so no transaction may be open when the script runs.
         await connection.commit()
-        await connection.executescript(migration_file.read_text(encoding="utf-8"))
-        # PRAGMA values cannot be bound as parameters; ``version`` is an int parsed from the
-        # filename, so interpolating it cannot carry foreign SQL.
-        await connection.execute(f"PRAGMA user_version = {version}")
-        await connection.commit()
+        await connection.execute("PRAGMA foreign_keys = OFF")
+        try:
+            # ``executescript`` commits any open transaction before it runs, so the
+            # transaction has to live in the script text itself.
+            await connection.executescript(
+                f"BEGIN IMMEDIATE;\n{script}\nPRAGMA user_version = {version};\nCOMMIT;"
+            )
+        except BaseException:
+            await connection.rollback()
+            raise
+        finally:
+            await connection.execute("PRAGMA foreign_keys = ON")
     except aiosqlite.Error as error:
         raise MigrationError(f"migration {migration_file.name} failed: {error}") from error
 

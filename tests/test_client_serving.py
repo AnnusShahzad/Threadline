@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from threadline.config import Paths
@@ -45,3 +50,26 @@ def test_app_route_serves_the_built_client(paths: Paths) -> None:
 
     assert response.status_code == 200
     assert "Threadline canvas" in response.text
+
+
+def test_module_app_imports_outside_repository_root(tmp_path: Path) -> None:
+    source_root = Path(__file__).resolve().parents[1] / "src"
+    environment = {**os.environ, "PYTHONPATH": str(source_root)}
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from threadline.main import app; "
+                "from uvicorn.importer import import_from_string; "
+                "assert import_from_string('threadline.main:app') is app"
+            ),
+        ],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    assert result.returncode == 0, result.stderr

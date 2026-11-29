@@ -227,6 +227,143 @@ async def test_nested_read_inside_transaction_fails_without_hanging(paths: Paths
         await database.close()
 
 
+async def test_nested_read_inside_read_fails_without_hanging(paths: Paths) -> None:
+    paths.ensure_directories()
+    database = await open_database(paths.database_file)
+
+    async def nested_read() -> None:
+        async with database.read(), database.read():
+            pass
+
+    try:
+        with pytest.raises(NestedTransactionError, match="same task"):
+            await asyncio.wait_for(nested_read(), timeout=5)
+    finally:
+        await database.close()
+
+
+async def test_failed_migration_rolls_back_schema_and_version(tmp_path: Path) -> None:
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    migration_file = migrations_dir / "0001_broken.sql"
+    migration_file.write_text(
+        "CREATE TABLE sample (id TEXT PRIMARY KEY);\n"
+        "INSERT INTO missing_table (id) VALUES ('x');\n",
+        encoding="utf-8",
+    )
+    connection = await aiosqlite.connect(tmp_path / "threadline.db")
+    try:
+        with pytest.raises(MigrationError, match="failed"):
+            await apply_migrations(connection, migrations_dir)
+
+        assert await _pragma_value(connection, "PRAGMA user_version") == 0
+        assert await _table_names(connection) == set()
+
+        migration_file.write_text(
+            "CREATE TABLE sample (id TEXT PRIMARY KEY);\n",
+            encoding="utf-8",
+        )
+        assert await apply_migrations(connection, migrations_dir) == 1
+        assert await _pragma_value(connection, "PRAGMA user_version") == 1
+        assert "sample" in await _table_names(connection)
+    finally:
+        await connection.close()
+
+
+async def test_partial_version_three_migration_resumes_without_losing_runs(
+    tmp_path: Path,
+) -> None:
+    database_file = tmp_path / "partial.db"
+    connection = await aiosqlite.connect(database_file)
+    try:
+        await connection.executescript(
+            (MIGRATIONS_DIR / "0001_initial.sql").read_text(encoding="utf-8")
+        )
+        await connection.executescript(LEGACY_VERSION_2_SCHEMA)
+        await connection.execute("PRAGMA user_version = 2")
+        await connection.execute(
+            "INSERT INTO investigations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            ("investigation", "Partial", "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"),
+        )
+        await connection.execute(
+            """
+            INSERT INTO entities (id, investigation_id, type, value, properties, created_at)
+            VALUES (?, ?, ?, ?, '{}', ?)
+            """,
+            ("entity", "investigation", "domain", "partial.example", "2026-01-01T00:00:00+00:00"),
+        )
+        await connection.execute(
+            """
+            INSERT INTO transform_runs (
+                id, investigation_id, plugin_id, plugin_version, transform_id,
+                input_entity_id, status, log, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)
+            """,
+            (
+                "run",
+                "investigation",
+                "partial",
+                "1.0.0",
+                "domain_to_ip",
+                "entity",
+                "succeeded",
+                "2026-01-01T00:00:00+00:00",
+            ),
+        )
+        await connection.execute(
+            """
+            INSERT INTO transform_observations (id, run_id, entity_id, properties_json)
+            VALUES (?, ?, ?, '{}')
+            """,
+            ("observation", "run", "entity"),
+        )
+        await connection.executescript(
+            """
+            CREATE TABLE transform_runs_rebuilt (
+                id TEXT PRIMARY KEY,
+                investigation_id TEXT NOT NULL REFERENCES investigations (id) ON DELETE CASCADE,
+                plugin_id TEXT NOT NULL,
+                plugin_version TEXT NOT NULL,
+                transform_id TEXT NOT NULL,
+                input_entity_id TEXT REFERENCES entities (id) ON DELETE SET NULL,
+                status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'failed')),
+                error_code TEXT,
+                error_message TEXT,
+                log TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                started_at TEXT,
+                completed_at TEXT
+            );
+            INSERT INTO transform_runs_rebuilt SELECT * FROM transform_runs;
+            DROP TABLE transform_runs;
+            """
+        )
+        await connection.commit()
+
+        assert await apply_migrations(connection, MIGRATIONS_DIR) == 3
+
+        cursor = await connection.execute(
+            "SELECT input_entity_id FROM transform_runs WHERE id = 'run'"
+        )
+        try:
+            row = await cursor.fetchone()
+        finally:
+            await cursor.close()
+        assert row == ("entity",)
+        cursor = await connection.execute(
+            "SELECT entity_id FROM transform_observations WHERE run_id = 'run'"
+        )
+        try:
+            observations = await cursor.fetchall()
+        finally:
+            await cursor.close()
+        assert observations == [("entity",)]
+        assert await _pragma_value(connection, "PRAGMA user_version") == 3
+    finally:
+        await connection.close()
+
+
 async def test_misnamed_migration_is_rejected(tmp_path: Path) -> None:
     migrations_dir = tmp_path / "migrations"
     migrations_dir.mkdir()

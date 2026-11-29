@@ -32,19 +32,22 @@ class Database:
     def __init__(self, connection: aiosqlite.Connection) -> None:
         self.connection = connection
         self.write_lock = asyncio.Lock()
-        self._transaction_owner: asyncio.Task[object] | None = None
+        self._lock_owner: asyncio.Task[object] | None = None
 
     @asynccontextmanager
     async def read(self) -> AsyncIterator[aiosqlite.Connection]:
         """Wait for any write transaction, then yield the connection.
 
-        The same task that owns an open transaction cannot open a read here: the write
-        lock is not reentrant, so the read would wait forever. The nested call fails
-        immediately instead.
+        The same task that owns the lock cannot read again: the lock is not
+        reentrant, so the read would wait forever instead of failing.
         """
         self._reject_nested("read")
         async with self.write_lock:
-            yield self.connection
+            self._lock_owner = asyncio.current_task()
+            try:
+                yield self.connection
+            finally:
+                self._lock_owner = None
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
@@ -56,7 +59,7 @@ class Database:
         """
         self._reject_nested("transaction")
         async with self.write_lock:
-            self._transaction_owner = asyncio.current_task()
+            self._lock_owner = asyncio.current_task()
             try:
                 await self.connection.execute("BEGIN IMMEDIATE")
                 yield self.connection
@@ -65,14 +68,14 @@ class Database:
                 await self.connection.rollback()
                 raise
             finally:
-                self._transaction_owner = None
+                self._lock_owner = None
 
     def _reject_nested(self, operation: str) -> None:
-        owner = self._transaction_owner
+        owner = self._lock_owner
         if owner is not None and owner is asyncio.current_task():
             raise NestedTransactionError(
-                f"{operation}() cannot run inside an open transaction on the same task; "
-                "use the connection of the active transaction instead"
+                f"{operation}() cannot run inside an open read or transaction on the same task; "
+                "use the connection of the active read or transaction instead"
             )
 
     async def close(self) -> None:

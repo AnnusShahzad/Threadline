@@ -116,6 +116,16 @@ class TransformService:
             "cancelled", "transform run was cancelled when the application stopped"
         )
 
+    async def reconcile_interrupted_runs(self) -> int:
+        """Fail runs left queued or running by a previous process.
+
+        A run cannot outlive the process that started it, so anything still
+        queued or running at startup belongs to a process that is gone.
+        """
+        return await self._runs.fail_unfinished(
+            "interrupted", "transform run was interrupted by a server restart"
+        )
+
     def _read_settings(
         self,
         plugin: PluginRecord,

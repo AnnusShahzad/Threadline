@@ -33,6 +33,10 @@ from threadline.storage.database import open_database
 from threadline.storage.secret_store import KeyringSecretStore
 
 CLIENT_BUILD_HINT = "Client bundle missing: run `npm run build` in client/"
+LANDING_MISSING_HINT = (
+    "Landing page missing: run Threadline from the repository root, "
+    "or point THREADLINE_CLIENT_LANDING at the built landing page."
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +60,10 @@ def create_app(paths: Paths) -> FastAPI:
         app.state.investigation_service = InvestigationService(database)
         app.state.graph_service = GraphService(database, registry)
         app.state.transform_service = TransformService(database, registry, secret_store, runner)
+        # Runs left queued or running belong to a process that no longer exists.
+        interrupted = await app.state.transform_service.reconcile_interrupted_runs()
+        if interrupted:
+            logger.warning("marked %s interrupted transform run(s) failed", interrupted)
         try:
             yield
         finally:
@@ -155,7 +163,13 @@ def _serve_client(app: FastAPI, client_dist_dir: Path, client_landing_dir: Path)
         async def client_build_missing() -> str:
             return CLIENT_BUILD_HINT
 
-    app.mount("/", StaticFiles(directory=client_landing_dir, html=True), name="landing")
+    if client_landing_dir.is_dir():
+        app.mount("/", StaticFiles(directory=client_landing_dir, html=True), name="landing")
+    else:
+
+        @app.get("/", response_class=PlainTextResponse, status_code=503)
+        async def landing_missing() -> str:
+            return LANDING_MISSING_HINT
 
 
 app = create_app(Paths.from_environment())
