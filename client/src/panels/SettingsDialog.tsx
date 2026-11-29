@@ -142,7 +142,7 @@ function SettingsDialogContent({
                         }
                       />
                     </label>
-                    <button type="submit" className="button" disabled={saving}>
+                    <button type="submit" className="button button--primary" disabled={saving}>
                       {saving ? "Saving" : "Save"}
                     </button>
                     <button

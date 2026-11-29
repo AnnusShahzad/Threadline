@@ -1,5 +1,5 @@
 /* Hallmark · checked: 2026-11-29 · genre: modern-minimal (inferred)
- * built: the project · redesign: polish · v2.0.0 */
+ * floor: 0 FAIL · reflex: 0 · fixed: 67, 75, F24 · built: the project · redesign: full · scope: app · v2.0.0 */
 /* Hallmark · answered F7 · menu and context triggers share one compact radius while surface depth separates roles */
 
 /* Desktop shell: menu bar, toolbar, workspace, status bar, and logs drawer. */
@@ -37,7 +37,32 @@ body {
 }
 
 * {
-  scrollbar-color: var(--border-strong) var(--surface-panel);
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 2px solid var(--surface-panel);
+  border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
 }
 
 button,
@@ -55,6 +80,7 @@ select {
   transition-timing-function: var(--ease-out);
 }
 
+/* 2px ring with offset: meets WCAG 2.4.7/1.4.11/2.4.13 on every surface. */
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -95,6 +121,7 @@ button:active:not(:disabled),
   border: 0;
   border-radius: var(--radius-small);
   color: var(--text-secondary);
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -114,7 +141,7 @@ button:active:not(:disabled),
   background: var(--surface-raised);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-medium);
-  box-shadow: var(--shadow-panel);
+  box-shadow: var(--shadow-tight);
 }
 
 .menu-bar__item {
@@ -186,6 +213,12 @@ button:active:not(:disabled),
   color: var(--text-primary);
 }
 
+.toolbar__button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+  color: var(--accent);
+}
+
 .toolbar__button:disabled {
   color: var(--text-muted);
   cursor: not-allowed;
@@ -237,6 +270,7 @@ button:active:not(:disabled),
   background-size: 24px 24px;
 }
 
+/* Link mode bar: accent spine marks the active mode. */
 .link-bar {
   display: flex;
   flex: none;
@@ -245,6 +279,7 @@ button:active:not(:disabled),
   padding: var(--space-2) var(--space-3);
   background: var(--surface-raised);
   border-bottom: 1px solid var(--border-default);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .link-bar__hint {
@@ -263,7 +298,7 @@ button:active:not(:disabled),
   background: var(--surface-raised);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-medium);
-  box-shadow: var(--shadow-panel);
+  box-shadow: var(--shadow-tight);
 }
 
 .context-menu__item {
@@ -311,6 +346,13 @@ button:active:not(:disabled),
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The live-event zone takes the remaining width so it truncates, not the fixed zones. */
+.status-bar__zone[role="status"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-right: 0;
 }
 
 .status-bar__zone[data-state="ok"] {
@@ -379,7 +421,7 @@ button:active:not(:disabled),
   margin: 0;
   font-size: 11px;
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 
 .log-drawer__filter {
@@ -390,6 +432,14 @@ button:active:not(:disabled),
   font-size: 11px;
 }
 
+.log-drawer__filter select {
+  min-height: 26px;
+  padding: 0 var(--space-1);
+  background: var(--surface-control);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-small);
+}
+
 .log-drawer__clear {
   min-height: 30px;
   margin-left: auto;
@@ -398,6 +448,10 @@ button:active:not(:disabled),
   border: 1px solid var(--border-default);
   border-radius: var(--radius-small);
   cursor: pointer;
+}
+
+.log-drawer__bar .log-drawer__clear + .log-drawer__clear {
+  margin-left: 0;
 }
 
 .log-drawer__list {
@@ -433,6 +487,12 @@ button:active:not(:disabled),
 .log-drawer__plugin,
 .log-drawer__run {
   color: var(--text-muted);
+}
+
+.log-drawer__severity {
+  flex: none;
+  width: 52px;
+  font-size: 11px;
 }
 
 .log-drawer__message {

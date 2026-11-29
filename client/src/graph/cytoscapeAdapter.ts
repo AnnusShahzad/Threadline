@@ -1,5 +1,11 @@
-import cytoscape, { type Core, type ElementDefinition, type NodeSingular } from "cytoscape";
+import cytoscape, {
+  type Core,
+  type ElementDefinition,
+  type NodeSingular,
+  type StylesheetJsonBlock,
+} from "cytoscape";
 import type { Edge, Entity } from "../api/types";
+import { graphStyle, type GraphTokens } from "./graphStyle";
 import {
   diffEdgeState,
   diffNodeState,
@@ -86,97 +92,45 @@ export class GraphAdapter {
   private appliedEntitySelection = new Set<string>();
   private appliedEdgeSelection = new Set<string>();
   private suppressSelectionEvent = false;
+  private contrastMedia: MediaQueryList | null = null;
+  private onContrastChange: (() => void) | null = null;
 
   constructor(callbacks: GraphCallbacks) {
     this.callbacks = callbacks;
   }
 
   mount(container: HTMLElement): void {
+    // Tokens are re-read on every build, so a prefers-contrast flip
+    // reaches the canvas with the freshly computed custom property values.
+    const readTokens = (): GraphTokens => {
+      const rootStyle = getComputedStyle(document.documentElement);
+      const token = (name: string, fallback: string): string => {
+        const value = rootStyle.getPropertyValue(name).trim();
+        return value === "" ? fallback : value;
+      };
+      return {
+        surfacePanel: token("--surface-panel", "#0b1220"),
+        textPrimary: token("--text-primary", "#f8fafc"),
+        textSecondary: token("--text-secondary", "#cbd5e1"),
+        textMuted: token("--text-muted", "#94a3b8"),
+        warning: token("--warning", "#f59e0b"),
+      };
+    };
+    const buildStyle = (): StylesheetJsonBlock[] => graphStyle(readTokens());
+
     this.cy = cytoscape({
       container,
       elements: [],
-      style: [
-        {
-          selector: "node",
-          style: {
-            width: 34,
-            height: 34,
-            "background-color": "transparent",
-            "background-image": "data(icon)",
-            "background-fit": "contain",
-            "background-width": "100%",
-            "background-height": "100%",
-            label: "data(label)",
-            color: "#cbd5e1",
-            "font-size": 10,
-            "text-valign": "bottom",
-            "text-halign": "center",
-            "text-margin-y": 9,
-            "text-wrap": "wrap",
-            "text-max-width": "120px",
-            "text-background-color": "#0b1220",
-            "text-background-opacity": 0.92,
-            "text-background-padding": "2px",
-            "text-background-shape": "roundrectangle",
-            "border-width": 2,
-            "border-color": "data(colour)",
-            "border-opacity": 0.35,
-            "background-opacity": 0,
-          },
-        },
-        {
-          selector: "node:selected",
-          style: {
-            "border-opacity": 1,
-            "border-width": 3,
-            color: "#f8fafc",
-            "text-background-opacity": 1,
-          },
-        },
-        {
-          selector: "node.dimmed",
-          style: { opacity: 0.22 },
-        },
-        {
-          selector: "node.highlighted",
-          style: {
-            "border-opacity": 1,
-            "border-width": 3,
-            "background-opacity": 0.35,
-          },
-        },
-        {
-          selector: "edge",
-          style: {
-            width: 1.5,
-            "curve-style": "bezier",
-            "line-color": "#64748b",
-            "target-arrow-color": "#64748b",
-            "target-arrow-shape": "triangle",
-            label: "data(label)",
-            color: "#94a3b8",
-            "font-size": 9,
-            "text-rotation": "autorotate",
-            "text-background-color": "#0b1220",
-            "text-background-opacity": 0.85,
-            "text-background-padding": "1px",
-          },
-        },
-        {
-          selector: "edge.manual",
-          style: {
-            "line-style": "dashed",
-            "line-color": "#f59e0b",
-            "target-arrow-color": "#f59e0b",
-          },
-        },
-        {
-          selector: "edge.dimmed",
-          style: { opacity: 0.12 },
-        },
-      ],
+      style: buildStyle(),
       layout: { name: "grid" },
     });
+
+    // Token values change with raised-contrast mode; re-apply the graph style.
+    this.contrastMedia = window.matchMedia("(prefers-contrast: more)");
+    this.onContrastChange = () => {
+      this.cy?.style(buildStyle());
+    };
+    this.contrastMedia.addEventListener("change", this.onContrastChange);
 
     this.cy.on("select unselect", () => {
       if (this.suppressSelectionEvent) {
@@ -597,6 +551,11 @@ export class GraphAdapter {
     if (this.container !== null && this.onContextMenu !== null) {
       this.container.removeEventListener("contextmenu", this.onContextMenu);
     }
+    if (this.contrastMedia !== null && this.onContrastChange !== null) {
+      this.contrastMedia.removeEventListener("change", this.onContrastChange);
+    }
+    this.contrastMedia = null;
+    this.onContrastChange = null;
     this.container = null;
     this.onContextMenu = null;
     this.cy?.destroy();

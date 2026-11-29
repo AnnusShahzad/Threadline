@@ -100,7 +100,7 @@ export const EntityPalette = memo(function EntityPalette({
                             autoFocus
                           />
                         </label>
-                        <button type="submit" className="button">
+                        <button type="submit" className="button button--primary">
                           Add
                         </button>
                       </form>

@@ -502,8 +502,9 @@ export function AppShell(): React.ReactElement {
       {
         id: "logs",
         group: "workspace",
-        label: state.panels.logs ? "Hide logs" : "Show logs",
+        label: "Logs",
         icon: TOOLBAR_ICONS.logs,
+        pressed: state.panels.logs,
         onSelect: () => commands.togglePanel("logs"),
       },
       {
@@ -602,6 +603,36 @@ export function AppShell(): React.ReactElement {
             onContextMenu={openPointerContextMenu}
             onRequestContextMenu={openContextMenuFor}
           />
+
+          <div className="graph-controls" role="group" aria-label="Graph view controls">
+            <button
+              type="button"
+              className="graph-controls__button"
+              aria-label="Zoom in"
+              title="Zoom in"
+              onClick={() => graphCommand("zoomIn")}
+            >
+              {TOOLBAR_ICONS.zoomIn}
+            </button>
+            <button
+              type="button"
+              className="graph-controls__button"
+              aria-label="Zoom out"
+              title="Zoom out"
+              onClick={() => graphCommand("zoomOut")}
+            >
+              {TOOLBAR_ICONS.zoomOut}
+            </button>
+            <button
+              type="button"
+              className="graph-controls__button"
+              aria-label="Fit graph to view"
+              title="Fit graph"
+              onClick={() => graphCommand("fit")}
+            >
+              {TOOLBAR_ICONS.fit}
+            </button>
+          </div>
 
           {contextMenu !== null ? (
             <div

@@ -1,7 +1,8 @@
-/* Hallmark · checked: 2026-11-29 · genre: modern-minimal (inferred)
- * floor: 0 FAIL · fixed: 15 (12 FAIL, 3 REFLEX) · structural: 0 printed
- * finish-review: subagent · ship · no remaining desktop defects
- * built: the project · redesign: polish · v2.0.0 */
+/* Hallmark · checked: 2026-11-29 · genre: modern-minimal (inferred) · shape: app screen · scope: app
+ * floor: 0 FAIL · reflex: 0 · warn: 0 · answered: F7 x2 (shell.css, panels.css stamps)
+ * fixed this run: 67 tracked-caps labels to sentence case, 75 label size 11px, F24 border+wide-shadow on floating surfaces
+ * finish-review: subagent · ship · 2 low notes (inspector timestamp wrap, demo edge labels)
+ * built: the project · redesign: full · v2.0.0 */
 
 @import "./styles/tokens.css";
 @import "./styles/shell.css";

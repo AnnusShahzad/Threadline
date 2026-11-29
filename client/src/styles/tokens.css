@@ -1,41 +1,44 @@
-/* Hallmark · checked: 2026-11-29 · genre: modern-minimal (inferred) · built: the project · redesign: polish · v2.0.0 */
+/* Hallmark · checked: 2026-11-29 · genre: modern-minimal (inferred) · built: the project · redesign: full · scope: app · v2.0.0 */
 
-/* Design tokens for the Threadline desktop shell. */
+/* Design tokens for the Threadline desktop shell.
+   Dark theme rules applied: luminance-based surface ladder (never pure black),
+   semantic roles only (components never hardcode hex), text >= 4.5:1 on the
+   lightest surface, boundaries and focus ring >= 3:1 (WCAG 1.4.11/2.4.13). */
 
 :root {
   color-scheme: dark;
 
-  --surface-base: #060b16;
-  --surface-sunken: #04070f;
-  --surface-panel: #0b1220;
-  --surface-raised: #111b2e;
-  --surface-hover: #16243b;
-  --surface-active: #1c2d49;
-  --surface-control: #070d18;
+  --surface-base: #070b13;
+  --surface-sunken: #04070c;
+  --surface-panel: #0b111d;
+  --surface-raised: #111a2a;
+  --surface-hover: #18263c;
+  --surface-active: #202f4a;
+  --surface-control: #060a12;
 
-  --border-subtle: #1b2942;
-  --border-default: #253449;
-  --border-strong: #334766;
-  --border-input: oklch(0.62 0.055 255);
-  --border-faint: rgba(27, 41, 66, 0.5);
+  --border-subtle: #1a2740;
+  --border-default: #27364f;
+  --border-strong: #364b6d;
+  --border-input: #46618a;
+  --border-faint: rgba(26, 39, 64, 0.5);
   --border-danger: rgba(248, 113, 113, 0.5);
   --border-danger-strong: rgba(248, 113, 113, 0.4);
   --border-success: rgba(74, 222, 128, 0.35);
 
-  --text-primary: #e2e8f0;
-  --text-secondary: #a9b6ca;
-  --text-muted: #7183a0;
-  --text-inverse: #04121f;
+  --text-primary: #e8eef8;
+  --text-secondary: #aeb9cd;
+  --text-muted: #7e8fab;
+  --text-inverse: #06101d;
 
   --accent: #38bdf8;
   --accent-strong: #0ea5e9;
-  --accent-soft: rgba(56, 189, 248, 0.14);
+  --accent-soft: rgba(56, 189, 248, 0.13);
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.14);
   --warning: #fbbf24;
   --success: #4ade80;
-  --backdrop: rgba(3, 7, 15, 0.72);
-  --graph-grid: rgba(56, 189, 248, 0.08);
+  --backdrop: rgba(2, 5, 10, 0.72);
+  --graph-grid: rgba(56, 189, 248, 0.07);
 
   --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
@@ -46,9 +49,9 @@
   --space-4: 1rem;
   --space-5: 1.5rem;
 
-  --radius-small: 3px;
-  --radius-medium: 5px;
-  --radius-large: 8px;
+  --radius-small: 4px;
+  --radius-medium: 6px;
+  --radius-large: 10px;
 
   --size-menubar: 34px;
   --size-toolbar: 40px;
@@ -58,8 +61,38 @@
   --size-log-drawer: 168px;
 
   --focus: #7dd3fc;
-  --shadow-panel: 0 8px 16px rgba(2, 6, 16, 0.55);
+  --shadow-panel: 0 10px 24px rgba(1, 4, 10, 0.6);
+  --shadow-tight: 0 8px 16px rgba(1, 4, 10, 0.55);
+  --shadow-overlay: 0 18px 48px rgba(1, 4, 10, 0.65);
 
   --duration-micro: 120ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Laptop widths: trade panel width for canvas before the graph gets cramped. */
+@media (max-width: 1440px) {
+  :root {
+    --size-panel-left: 240px;
+    --size-panel-right: 296px;
+  }
+}
+
+@media (max-width: 1200px) {
+  :root {
+    --size-panel-left: 216px;
+    --size-panel-right: 264px;
+    --size-log-drawer: 150px;
+  }
+}
+
+/* Raised-contrast mode: strengthen boundaries and muted text (WCAG 1.4.11). */
+@media (prefers-contrast: more) {
+  :root {
+    --border-subtle: #2a3c5c;
+    --border-default: #3a5175;
+    --border-strong: #4c6a96;
+    --border-input: #5a7cab;
+    --text-muted: #93a5c4;
+    --graph-grid: rgba(56, 189, 248, 0.12);
+  }
 }

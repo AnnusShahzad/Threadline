@@ -87,7 +87,11 @@ export const Inspector = memo(function Inspector({
           <p className="panel__empty">No transform observations yet.</p>
         ) : (
           groups.map((group) => (
-            <article className="inspector__observation" key={group.runId}>
+            <article
+              className="inspector__observation"
+              key={group.runId}
+              data-status={group.run?.status ?? "unknown"}
+            >
               <header>
                 <span className="inspector__source">{group.run?.plugin_id ?? "unknown plugin"}</span>
                 <span className="inspector__transform">{group.run?.transform_id ?? group.runId.slice(0, 8)}</span>

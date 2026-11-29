@@ -60,7 +60,7 @@ export function StatusBar({ state, onToggleLogs }: StatusBarProps): React.ReactE
         aria-pressed={state.panels.logs}
         onClick={onToggleLogs}
       >
-        {state.panels.logs ? "Hide logs" : "Show logs"}
+        Logs
       </button>
     </footer>
   );

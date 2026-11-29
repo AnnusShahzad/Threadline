@@ -51,7 +51,7 @@ export const InvestigationPicker = memo(function InvestigationPicker({
               onChange={(event) => setTitle(event.target.value)}
             />
           </label>
-          <button type="submit" className="button">
+          <button type="submit" className="button button--primary">
             Create
           </button>
         </form>
@@ -87,7 +87,7 @@ export const InvestigationPicker = memo(function InvestigationPicker({
                         autoFocus
                       />
                     </label>
-                    <button type="submit" className="button">
+                    <button type="submit" className="button button--primary">
                       Save
                     </button>
                     <button type="button" className="button" onClick={() => setRenamingId(null)}>

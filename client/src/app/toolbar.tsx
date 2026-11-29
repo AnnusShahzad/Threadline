@@ -11,15 +11,9 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { ariaPressedOf, type ToolbarAction } from "./toolbarA11y";
 
-export type ToolbarAction = {
-  id: string;
-  label: string;
-  icon: React.ReactElement;
-  group?: string;
-  disabled?: boolean;
-  onSelect(): void;
-};
+export type { ToolbarAction } from "./toolbarA11y";
 
 export type ToolbarProps = {
   actions: ToolbarAction[];
@@ -42,6 +36,7 @@ export function Toolbar({ actions }: ToolbarProps): React.ReactElement {
               className="toolbar__button"
               title={action.label}
               aria-label={action.label}
+              aria-pressed={ariaPressedOf(action)}
               disabled={action.disabled === true}
               onClick={action.onSelect}
             >

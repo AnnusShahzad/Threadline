@@ -1,6 +1,6 @@
-/* Hallmark · checked: 2026-11-29 · genre: modern-minimal (inferred) · built: the project · redesign: polish · v2.0.0 */
+/* Hallmark · checked: 2026-11-29 · genre: modern-minimal (inferred) · floor: 0 FAIL · fixed: F24 · built: the project · redesign: full · scope: app · v2.0.0 */
 
-/* Graph canvas surface and node chrome. */
+/* Graph canvas surface, floating view controls, and node chrome. */
 
 .graph-canvas {
   position: relative;
@@ -16,6 +16,11 @@
   inset: 0;
 }
 
+.graph-canvas__surface:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Empty state: quiet card, centred, never blocking pointer input. */
 .graph-canvas__empty {
   position: absolute;
   z-index: 2;
@@ -23,7 +28,12 @@
   left: 50%;
   width: min(32rem, calc(100% - 2 * var(--space-4)));
   margin: 0;
+  padding: var(--space-4) var(--space-5);
   transform: translate(-50%, -50%);
+  background: color-mix(in srgb, var(--surface-panel) 88%, transparent);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-large);
+  box-shadow: var(--shadow-tight);
   color: var(--text-secondary);
   text-align: center;
   text-wrap: pretty;
@@ -35,4 +45,42 @@
   margin-top: var(--space-2);
   color: var(--text-muted);
   font-size: 12px;
+}
+
+/* Floating view controls: zoom and fit stay reachable without the menu. */
+.graph-controls {
+  position: absolute;
+  right: var(--space-3);
+  bottom: var(--space-3);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-tight);
+  overflow: hidden;
+}
+
+.graph-controls__button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  background: transparent;
+  border: 0;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.graph-controls__button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+/* The cluster clips overflow, so the focus ring is drawn inset, not outside. */
+.graph-controls__button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
