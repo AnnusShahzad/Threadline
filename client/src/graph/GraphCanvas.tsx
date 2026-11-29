@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { EntityEditorDialog, type EntityEditorTarget } from "../panels/EntityEditorDialog";
 import { useApp } from "../state/AppContext";
 import { GraphAdapter } from "./cytoscapeAdapter";
+import { readEntityDrag } from "./entityDrag";
 import { colourForCategory, iconDataUrl } from "./icons";
 
 export type ContextMenuTarget = {
@@ -26,9 +28,16 @@ export function GraphCanvas({
   const { state, commands } = useApp();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [ready, setReady] = useState(false);
+  const [editor, setEditor] = useState<EntityEditorTarget | null>(null);
+  const entitiesRef = useRef(state.graph.entities);
+  entitiesRef.current = state.graph.entities;
 
   const typeById = useMemo(() => {
     return new Map(state.entityTypes.map((type) => [type.type_id, type]));
+  }, [state.entityTypes]);
+
+  const knownTypeIds = useMemo(() => {
+    return state.entityTypes.map((type) => type.type_id);
   }, [state.entityTypes]);
 
   useEffect(() => {
@@ -42,6 +51,13 @@ export function GraphCanvas({
       },
       onContextMenu: (target) => {
         onContextMenu(target);
+      },
+      onNodeDoubleClick: (entityId) => {
+        const entity = entitiesRef.current.find((item) => item.id === entityId);
+        if (entity === undefined) {
+          return;
+        }
+        setEditor({ mode: "rename", entity });
       },
     });
     adapter.mount(container);
@@ -122,6 +138,19 @@ export function GraphCanvas({
     adapterRef.current?.applyLayout(state.layout);
   }, [adapterRef, ready, state.layout]);
 
+  const editorPosition =
+    editor !== null && editor.mode === "create" ? editor.position : undefined;
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>): void => {
+    event.preventDefault();
+    const payload = readEntityDrag(event.dataTransfer, knownTypeIds);
+    if (payload === null) {
+      return;
+    }
+    const position = adapterRef.current?.modelPositionAt(event.clientX, event.clientY);
+    setEditor({ mode: "create", typeId: payload.typeId, position: position ?? undefined });
+  };
+
   return (
     <div className="graph-canvas">
       <div
@@ -131,6 +160,11 @@ export function GraphCanvas({
         tabIndex={0}
         role="application"
         aria-label="Graph canvas"
+        onDragOver={(event) => {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        }}
+        onDrop={handleDrop}
         onKeyDown={(event) => {
           if (event.key === "ContextMenu" || event.key === "F10") {
             const entityId = state.selection.entityIds[0];
@@ -146,10 +180,29 @@ export function GraphCanvas({
         <p className="graph-canvas__empty">
           <span>Add an entity from the palette to begin mapping relationships.</span>
           <span className="graph-canvas__empty-detail">
-            After adding a node, press F10 to open entity actions.
+            Drag a palette row onto the canvas, or press F10 to open entity actions.
           </span>
         </p>
       ) : null}
+      {editor === null ? null : (
+        <EntityEditorDialog
+          target={editor}
+          onClose={() => setEditor(null)}
+          onCreated={(entity) => {
+            setEditor(null);
+            commands.select([entity.id], []);
+            if (editorPosition !== undefined) {
+              adapterRef.current?.setEntityPosition(entity.id, editorPosition);
+            }
+            void commands.refreshGraph();
+          }}
+          onRenamed={(entity) => {
+            setEditor(null);
+            commands.select([entity.id], []);
+            void commands.refreshGraph();
+          }}
+        />
+      )}
     </div>
   );
 }

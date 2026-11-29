@@ -9,6 +9,7 @@ from threadline.api.schemas import (
     EdgeCreate,
     EdgeResponse,
     EntityCreate,
+    EntityRename,
     EntityResponse,
     GraphResponse,
     ObservationResponse,
@@ -75,6 +76,12 @@ async def add_entity(investigation_id: str, body: EntityCreate, graph: Graph) ->
 async def list_entities(investigation_id: str, graph: Graph) -> list[EntityResponse]:
     """List the entities of one investigation."""
     return [_entity_response(entity) for entity in await graph.list_entities(investigation_id)]
+
+
+@router.patch("/entities/{entity_id}", response_model=EntityResponse)
+async def rename_entity(entity_id: str, body: EntityRename, graph: Graph) -> EntityResponse:
+    """Rename one canonical entity."""
+    return _entity_response(await graph.rename_entity(entity_id, body.value))
 
 
 @router.delete("/entities/{entity_id}", status_code=status.HTTP_204_NO_CONTENT)

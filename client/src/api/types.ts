@@ -31,6 +31,10 @@ export type Entity = {
   created_at: string;
 };
 
+export type EntityRename = {
+  value: string;
+};
+
 export type Edge = {
   id: string;
   investigation_id: string;

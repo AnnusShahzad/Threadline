@@ -44,6 +44,12 @@ class EntityCreate(BaseModel):
     properties: dict[str, JSONValue] = Field(default_factory=dict)
 
 
+class EntityRename(BaseModel):
+    """Body of an entity rename."""
+
+    value: str
+
+
 class EntityResponse(BaseModel):
     """One canonical entity with its analyst properties."""
 

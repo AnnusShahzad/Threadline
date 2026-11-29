@@ -51,6 +51,7 @@ export type GraphSelection = {
 export type GraphCallbacks = {
   onSelectionChange(selection: GraphSelection): void;
   onContextMenu(target: { entityId: string; clientX: number; clientY: number }): void;
+  onNodeDoubleClick(entityId: string): void;
 };
 
 const ENTITY_PREFIX = "entity:";
@@ -89,6 +90,7 @@ export class GraphAdapter {
   private readonly callbacks: GraphCallbacks;
   private knownEntities = new Map<string, NodeVisualState & { nodeId: string }>();
   private knownEdges = new Map<string, EdgeVisualState & { nodeId: string }>();
+  private readonly entityPositions = new Map<string, { x: number; y: number }>();
   private appliedEntitySelection = new Set<string>();
   private appliedEdgeSelection = new Set<string>();
   private suppressSelectionEvent = false;
@@ -137,6 +139,11 @@ export class GraphAdapter {
         return;
       }
       this.emitSelection();
+    });
+
+    this.cy.on("dblclick", "node", (event) => {
+      const node = event.target as NodeSingular;
+      this.callbacks.onNodeDoubleClick(node.id().replace(ENTITY_PREFIX, ""));
     });
 
     // Cytoscape exposes no contextmenu event, so the DOM event drives the menu.
@@ -195,6 +202,44 @@ export class GraphAdapter {
       }
     });
     return found;
+  }
+
+  /**
+   * Model coordinates of one rendered point.
+   *
+   * The viewport extent already reports model space, so the rendered offset
+   * only needs the zoom factor.
+   */
+  modelPositionAt(clientX: number, clientY: number): { x: number; y: number } | null {
+    const cy = this.cy;
+    const bounds = this.container?.getBoundingClientRect();
+    if (cy === null || bounds === undefined) {
+      return null;
+    }
+    const zoom = cy.zoom();
+    if (zoom === 0) {
+      return null;
+    }
+    const extent = cy.extent();
+    return {
+      x: extent.x1 + (clientX - bounds.left) / zoom,
+      y: extent.y1 + (clientY - bounds.top) / zoom,
+    };
+  }
+
+  /**
+   * Place one entity at a model position.
+   *
+   * The position is remembered so a node that arrives with the next snapshot
+   * keeps it; snapshot diffs never write positions of known nodes.
+   */
+  setEntityPosition(entityId: string, position: { x: number; y: number }): void {
+    this.entityPositions.set(entityId, position);
+    const node = this.cy?.getElementById(`${ENTITY_PREFIX}${entityId}`);
+    if (node === undefined || node.empty()) {
+      return;
+    }
+    node.position(position);
   }
 
   /** Apply a snapshot with incremental add, update, and remove operations. */
@@ -289,13 +334,21 @@ export class GraphAdapter {
             return { x: position.x, y: position.y };
           });
         }
-        let offset = spiralPosition(addedCount);
-        let attempt = addedCount;
-        while (overlaps({ x: centre.x + offset.x, y: centre.y + offset.y }, occupied)) {
-          attempt += 1;
-          offset = spiralPosition(attempt);
+        const stored = this.entityPositions.get(spec.entity.id);
+        let position: { x: number; y: number };
+        if (stored !== undefined) {
+          position = stored;
+          addedCount += 1;
+        } else {
+          let offset = spiralPosition(addedCount);
+          let attempt = addedCount;
+          while (overlaps({ x: centre.x + offset.x, y: centre.y + offset.y }, occupied)) {
+            attempt += 1;
+            offset = spiralPosition(attempt);
+          }
+          position = { x: centre.x + offset.x, y: centre.y + offset.y };
+          addedCount = attempt + 1;
         }
-        const position = { x: centre.x + offset.x, y: centre.y + offset.y };
         occupied.push(position);
         additions.push({
           group: "nodes",
@@ -310,7 +363,6 @@ export class GraphAdapter {
           selected: this.appliedEntitySelection.has(spec.entity.id),
         });
         classWrites += classNames.length;
-        addedCount = attempt + 1;
       }
       nextKnownEntities.set(spec.entity.id, { ...visualState, nodeId });
     }
@@ -562,6 +614,7 @@ export class GraphAdapter {
     this.cy = null;
     this.knownEntities.clear();
     this.knownEdges.clear();
+    this.entityPositions.clear();
     this.appliedEntitySelection.clear();
     this.appliedEdgeSelection.clear();
   }

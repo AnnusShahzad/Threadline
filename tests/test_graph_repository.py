@@ -18,6 +18,8 @@ from threadline.domain import (
     TransformRun,
 )
 from threadline.domain.errors import ConflictError, NotFoundError, ValidationError
+from threadline.plugins.registry import PluginRegistry, PluginRegistryStore
+from threadline.services.graph_service import GraphService
 from threadline.storage.database import Database, open_database
 from threadline.storage.graph_repository import GraphRepository
 from threadline.storage.investigation_repository import InvestigationRepository
@@ -541,6 +543,89 @@ async def test_run_repository_enforces_terminal_state_and_bounds_log(paths: Path
         assert failed.completed_at is not None
         with pytest.raises(ConflictError, match="failed"):
             await repository.mark_running(failed_run.id)
+    finally:
+        await connection.close()
+
+
+async def test_entity_rename_updates_value_and_keeps_properties(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Rename test")
+        graph = GraphRepository(connection)
+        entity = await graph.add_entity(
+            investigation.id, "domain", "before.example", {"analyst": "kept"}
+        )
+
+        renamed = await graph.rename_entity(entity.id, "after.example")
+
+        assert renamed.id == entity.id
+        assert renamed.value == "after.example"
+        assert renamed.properties == {"analyst": "kept"}
+        assert renamed.created_at == entity.created_at
+        stored = await graph.get_entity(entity.id)
+        assert stored.value == "after.example"
+        assert stored.properties == {"analyst": "kept"}
+    finally:
+        await connection.close()
+
+
+async def test_entity_rename_rejects_duplicate_canonical_entity(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Duplicate rename")
+        graph = GraphRepository(connection)
+        first = await graph.add_entity(investigation.id, "domain", "first.example")
+        second = await graph.add_entity(investigation.id, "domain", "second.example")
+
+        with pytest.raises(ConflictError, match="first.example"):
+            await graph.rename_entity(second.id, "first.example")
+
+        assert (await graph.get_entity(first.id)).value == "first.example"
+        assert (await graph.get_entity(second.id)).value == "second.example"
+    finally:
+        await connection.close()
+
+
+async def test_entity_rename_rejects_missing_entity(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        graph = GraphRepository(connection)
+        with pytest.raises(NotFoundError, match="missing-entity"):
+            await graph.rename_entity("missing-entity", "anything.example")
+    finally:
+        await connection.close()
+
+
+async def test_entity_rename_rejects_blank_value(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Blank rename")
+        graph = GraphRepository(connection)
+        entity = await graph.add_entity(investigation.id, "domain", "kept.example")
+
+        with pytest.raises(ValidationError, match="entity value"):
+            await graph.rename_entity(entity.id, "   ")
+
+        assert (await graph.get_entity(entity.id)).value == "kept.example"
+    finally:
+        await connection.close()
+
+
+async def test_graph_service_rename_normalizes_value(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Service rename")
+        graph = GraphRepository(connection)
+        domain = await graph.add_entity(investigation.id, "domain", "before.example")
+        service = GraphService(connection, PluginRegistryStore(PluginRegistry((), {}, {})))
+
+        renamed = await service.rename_entity(domain.id, "  EXAMPLE.COM  ")
+
+        assert renamed.value == "example.com"
+        with pytest.raises(ValidationError, match="entity value"):
+            await service.rename_entity(domain.id, "   ")
+        with pytest.raises(NotFoundError, match="missing-entity"):
+            await service.rename_entity("missing-entity", "anything.example")
     finally:
         await connection.close()
 

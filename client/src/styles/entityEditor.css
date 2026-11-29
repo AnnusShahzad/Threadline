@@ -1,0 +1,88 @@
+/* Entity editor dialog, plus the drag visuals of the palette rows that feed it. */
+
+.entity-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.entity-editor__type {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.entity-editor__platform {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-small);
+}
+
+.entity-editor__platform legend {
+  padding: 0 var(--space-1);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.palette__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.palette__row .palette__type {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.palette__row .palette__add {
+  flex: 1 0 100%;
+}
+
+.palette__add-button {
+  flex: 0 0 auto;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-small);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.palette__add-button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.palette__add-button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.palette__drag-ghost {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-small);
+  color: var(--text-primary);
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+.palette__drag-ghost img {
+  width: 16px;
+  height: 16px;
+}

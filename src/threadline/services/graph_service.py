@@ -41,6 +41,11 @@ class GraphService:
         """List the entities of one investigation."""
         return await self._graph.list_entities(investigation_id)
 
+    async def rename_entity(self, entity_id: str, value: str) -> Entity:
+        """Rename one entity with a value normalized for its type."""
+        entity = await self._graph.get_entity(entity_id)
+        return await self._graph.rename_entity(entity_id, normalize_value(entity.type, value))
+
     async def delete_entity(self, entity_id: str) -> None:
         """Delete one entity and everything attached to it."""
         await self._graph.delete_entity(entity_id)

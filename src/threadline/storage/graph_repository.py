@@ -5,7 +5,10 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 
+import aiosqlite
+
 from threadline.domain import (
+    ConflictError,
     Edge,
     Entity,
     GraphSnapshot,
@@ -22,6 +25,8 @@ from threadline.storage.graph_rows import (
 )
 from threadline.storage.values import require_text, utc_now
 from threadline_sdk import JSONValue
+
+SQLITE_CONSTRAINT_UNIQUE = "SQLITE_CONSTRAINT_UNIQUE"
 
 
 class GraphRepository:
@@ -110,6 +115,51 @@ class GraphRepository:
         async with self._database.read():
             await self._require_investigation(investigation_id)
             return await self._fetch_entities(investigation_id)
+
+    async def rename_entity(self, entity_id: str, value: str) -> Entity:
+        """Rename one canonical entity and keep its analyst properties."""
+        clean_value = require_text(value, "entity value")
+        async with self._database.transaction():
+            cursor = await self._database.connection.execute(
+                """
+                SELECT id, investigation_id, type, value, properties, created_at
+                FROM entities
+                WHERE id = ?
+                """,
+                (entity_id,),
+            )
+            try:
+                row = await cursor.fetchone()
+            finally:
+                await cursor.close()
+            if row is None:
+                raise NotFoundError(f"entity {entity_id} does not exist")
+            entity = entity_from_row(row)
+            existing_id = await self._entity_id_by_identity(
+                entity.investigation_id, entity.type, clean_value
+            )
+            if existing_id is not None and existing_id != entity.id:
+                raise ConflictError(
+                    f"entity {entity.type} {clean_value} already exists in this investigation"
+                )
+            try:
+                await self._database.connection.execute(
+                    "UPDATE entities SET value = ? WHERE id = ?", (clean_value, entity.id)
+                )
+            except aiosqlite.IntegrityError as error:
+                if error.sqlite_errorname == SQLITE_CONSTRAINT_UNIQUE:
+                    raise ConflictError(
+                        f"entity {entity.type} {clean_value} already exists in this investigation"
+                    ) from error
+                raise
+            return Entity(
+                id=entity.id,
+                investigation_id=entity.investigation_id,
+                type=entity.type,
+                value=clean_value,
+                properties=entity.properties,
+                created_at=entity.created_at,
+            )
 
     async def delete_entity(self, entity_id: str) -> None:
         """Delete one entity; schema cascades incident edges and observations."""
@@ -291,6 +341,24 @@ class GraphRepository:
         finally:
             await cursor.close()
         return [observation_from_row(row) for row in rows]
+
+    async def _entity_id_by_identity(
+        self, investigation_id: str, entity_type: str, value: str
+    ) -> str | None:
+        cursor = await self._database.connection.execute(
+            """
+            SELECT id FROM entities
+            WHERE investigation_id = ? AND type = ? AND value = ?
+            """,
+            (investigation_id, entity_type, value),
+        )
+        try:
+            row = await cursor.fetchone()
+        finally:
+            await cursor.close()
+        if row is None:
+            return None
+        return str(row[0])
 
     async def _find_entity_by_identity(
         self, investigation_id: str, entity_type: str, value: str

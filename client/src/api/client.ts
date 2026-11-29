@@ -2,6 +2,7 @@ import type {
   ApiErrorBody,
   Edge,
   Entity,
+  EntityRename,
   GraphSnapshot,
   HealthResponse,
   Investigation,
@@ -115,6 +116,14 @@ export function addEntity(
 
 export function deleteEntity(entityId: string): Promise<void> {
   return request<void>(`/api/entities/${entityId}`, { method: "DELETE" });
+}
+
+export function renameEntity(entityId: string, value: string): Promise<Entity> {
+  const body: EntityRename = { value };
+  return request<Entity>(`/api/entities/${entityId}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
 }
 
 export function addEdge(

@@ -1,5 +1,13 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import type { EntityType } from "../api/types";
+import {
+  ENTITY_DRAG_MIME,
+  parseEntityPayload,
+  serializeEntityPayload,
+} from "../graph/entityDrag";
+import { colourForCategory, iconDataUrl } from "../graph/icons";
+import { useApp } from "../state/AppContext";
+import { EntityEditorDialog } from "./EntityEditorDialog";
 
 export type EntityPaletteProps = {
   entityTypes: EntityType[];
@@ -17,9 +25,12 @@ export const EntityPalette = memo(function EntityPalette({
   entityTypes,
   onAdd,
 }: EntityPaletteProps): React.ReactElement {
+  const { commands } = useApp();
   const [search, setSearch] = useState("");
   const [value, setValue] = useState("");
   const [openTypeId, setOpenTypeId] = useState<string | null>(null);
+  const [editorTypeId, setEditorTypeId] = useState<string | null>(null);
+  const ghostRef = useRef<HTMLElement | null>(null);
 
   const groups = useMemo(() => {
     const text = search.trim().toLowerCase();
@@ -49,6 +60,36 @@ export const EntityPalette = memo(function EntityPalette({
     setOpenTypeId(null);
   };
 
+  /** Write the drag payload and show the icon of the dragged type. */
+  const startDrag = (event: React.DragEvent<HTMLLIElement>, type: EntityType): void => {
+    const text = serializeEntityPayload(type.type_id);
+    const payload = parseEntityPayload(text);
+    if (payload === null) {
+      event.preventDefault();
+      return;
+    }
+    event.dataTransfer.setData(ENTITY_DRAG_MIME, JSON.stringify(payload));
+    event.dataTransfer.setData("text/plain", type.label);
+    event.dataTransfer.effectAllowed = "copy";
+
+    const ghost = document.createElement("div");
+    ghost.className = "palette__drag-ghost";
+    const icon = document.createElement("img");
+    icon.src = iconDataUrl(type.type_id, type.icon, colourForCategory(type.category));
+    icon.alt = "";
+    const label = document.createElement("span");
+    label.textContent = type.label;
+    ghost.append(icon, label);
+    document.body.append(ghost);
+    ghostRef.current = ghost;
+    event.dataTransfer.setDragImage(ghost, 12, 12);
+  };
+
+  const endDrag = (): void => {
+    ghostRef.current?.remove();
+    ghostRef.current = null;
+  };
+
   return (
     <section className="panel" aria-label="Entity palette">
       <header className="panel__header">
@@ -72,7 +113,13 @@ export const EntityPalette = memo(function EntityPalette({
               <h3 className="palette__category">{categoryLabel(category)}</h3>
               <ul className="palette__list">
                 {types.map((type) => (
-                  <li key={type.type_id}>
+                  <li
+                    key={type.type_id}
+                    className="palette__row"
+                    draggable
+                    onDragStart={(event) => startDrag(event, type)}
+                    onDragEnd={endDrag}
+                  >
                     <button
                       type="button"
                       className="palette__type"
@@ -82,6 +129,14 @@ export const EntityPalette = memo(function EntityPalette({
                       }}
                     >
                       {type.label}
+                    </button>
+                    <button
+                      type="button"
+                      className="palette__add-button"
+                      aria-label={`Add ${type.label} to graph`}
+                      onClick={() => setEditorTypeId(type.type_id)}
+                    >
+                      Add to graph
                     </button>
                     {openTypeId === type.type_id ? (
                       <form
@@ -112,6 +167,17 @@ export const EntityPalette = memo(function EntityPalette({
           ))
         )}
       </div>
+      {editorTypeId === null ? null : (
+        <EntityEditorDialog
+          target={{ mode: "create", typeId: editorTypeId }}
+          onClose={() => setEditorTypeId(null)}
+          onCreated={(entity) => {
+            setEditorTypeId(null);
+            commands.select([entity.id], []);
+            void commands.refreshGraph();
+          }}
+        />
+      )}
     </section>
   );
 });
