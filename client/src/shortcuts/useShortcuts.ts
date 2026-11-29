@@ -1,14 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { defaultShortcutMap } from "./defaults";
-import { matchCommand, shouldIgnoreShortcutEvent } from "./keys";
-import { loadShortcuts, resetShortcuts, saveShortcuts } from "./storage";
-import type { ShortcutCommand, ShortcutMap } from "./types";
+import { defaultShortcutMap } from "./defaults.ts";
+import { decideShortcutEvent } from "./keys.ts";
+import { loadShortcuts, resetShortcuts, saveShortcuts } from "./storage.ts";
+import type { ShortcutCommand, ShortcutKeyEvent, ShortcutMap } from "./types.ts";
 
 export type ShortcutHandlers = Partial<Record<ShortcutCommand, () => void>>;
 
 /**
- * Runs bound commands from a global keydown listener. Typing targets are
- * ignored except for Escape, and browser defaults stay unless a command runs.
+ * Applies one key event: browser defaults stop before the app handler runs,
+ * and typing targets never trigger app commands.
+ */
+export function handleShortcutEvent(
+  event: ShortcutKeyEvent & { preventDefault(): void },
+  bindings: ShortcutMap,
+  handlers: ShortcutHandlers,
+): void {
+  const decision = decideShortcutEvent(event, bindings);
+  if (decision.preventDefault) {
+    event.preventDefault();
+  }
+  if (!decision.runCommand || decision.command === null) {
+    return;
+  }
+  const handler = handlers[decision.command];
+  if (handler === undefined) {
+    return;
+  }
+  handler();
+}
+
+/**
+ * Runs bound commands from a global keydown listener. Typing targets keep
+ * native text editing, and browser defaults stop before a command runs.
  */
 export function useShortcuts(
   bindings: ShortcutMap,
@@ -25,19 +48,7 @@ export function useShortcuts(
       return;
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (shouldIgnoreShortcutEvent(event)) {
-        return;
-      }
-      const command = matchCommand(event, bindingsRef.current);
-      if (command === null) {
-        return;
-      }
-      const handler = handlersRef.current[command];
-      if (handler === undefined) {
-        return;
-      }
-      event.preventDefault();
-      handler();
+      handleShortcutEvent(event, bindingsRef.current, handlersRef.current);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

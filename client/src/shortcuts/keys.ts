@@ -243,6 +243,40 @@ export function shouldIgnoreShortcutEvent(event: ShortcutKeyEvent): boolean {
   return isEditableTarget(event.target ?? null);
 }
 
+export type ShortcutEventDecision = {
+  command: ShortcutCommand | null;
+  preventDefault: boolean;
+  runCommand: boolean;
+};
+
+/**
+ * Resolves a key event into app intent. Editable targets keep native text
+ * editing, but browser-reserved chords must not open browser UI either.
+ */
+export function decideShortcutEvent(
+  event: ShortcutKeyEvent,
+  bindings: ShortcutMap,
+): ShortcutEventDecision {
+  const command = matchCommand(event, bindings);
+  if (command === null) {
+    return { command: null, preventDefault: false, runCommand: false };
+  }
+  if (!isEditableTarget(event.target ?? null)) {
+    return { command, preventDefault: true, runCommand: true };
+  }
+  const nativeUndo =
+    (event.ctrlKey || event.metaKey) &&
+    !event.shiftKey &&
+    !event.altKey &&
+    normalizeKey(event.key, event.code) === "z";
+  if (nativeUndo) {
+    return { command, preventDefault: false, runCommand: false };
+  }
+  const binding = bindings[command];
+  const modifierBased = binding.ctrlOrMeta || binding.shift || binding.alt;
+  return { command, preventDefault: modifierBased, runCommand: false };
+}
+
 export function displayKey(key: string): string {
   const token = normalizeKey(key);
   const named = KEY_DISPLAY[token];

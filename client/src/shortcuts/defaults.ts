@@ -15,6 +15,8 @@ export const SHORTCUT_COMMANDS: readonly ShortcutCommand[] = [
   "layoutGrid",
   "layoutConcentric",
   "layoutBreadthfirst",
+  "undo",
+  "redo",
 ];
 
 export const COMMAND_LABELS: Record<ShortcutCommand, string> = {
@@ -32,6 +34,8 @@ export const COMMAND_LABELS: Record<ShortcutCommand, string> = {
   layoutGrid: "Grid layout",
   layoutConcentric: "Concentric layout",
   layoutBreadthfirst: "Breadth-first layout",
+  undo: "Undo",
+  redo: "Redo",
 };
 
 function binding(
@@ -59,6 +63,8 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   layoutGrid: binding("layoutGrid", "1", true),
   layoutConcentric: binding("layoutConcentric", "2", true),
   layoutBreadthfirst: binding("layoutBreadthfirst", "3", true),
+  undo: binding("undo", "z", true),
+  redo: binding("redo", "y", true),
 };
 
 /** Fresh copy so callers can mutate a map without changing the defaults. */

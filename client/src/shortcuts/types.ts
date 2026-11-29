@@ -12,7 +12,9 @@ export type ShortcutCommand =
   | "openSettings"
   | "layoutGrid"
   | "layoutConcentric"
-  | "layoutBreadthfirst";
+  | "layoutBreadthfirst"
+  | "undo"
+  | "redo";
 
 export type ShortcutBinding = {
   command: ShortcutCommand;

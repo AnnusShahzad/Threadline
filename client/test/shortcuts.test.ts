@@ -10,6 +10,7 @@ import {
   ariaKeyShortcuts,
   ariaKeyShortcutsFromLabel,
   bindingFromEvent,
+  decideShortcutEvent,
   findConflict,
   formatBinding,
   isEditableTarget,
@@ -23,7 +24,8 @@ import {
   resetShortcuts,
   saveShortcuts,
 } from "../src/shortcuts/storage.ts";
-import type { ShortcutKeyEvent, ShortcutMap } from "../src/shortcuts/types.ts";
+import type { ShortcutCommand, ShortcutKeyEvent, ShortcutMap } from "../src/shortcuts/types.ts";
+import { handleShortcutEvent } from "../src/shortcuts/useShortcuts.ts";
 
 class MemoryStorage {
   private readonly items = new Map<string, string>();
@@ -55,8 +57,24 @@ function keyEvent(
   };
 }
 
+const EDITABLE_TARGET = { tagName: "INPUT" } as unknown as EventTarget;
+
+function editableEvent(
+  key: string,
+  modifiers: Partial<Omit<ShortcutKeyEvent, "key">> = {},
+): ShortcutKeyEvent {
+  return keyEvent(key, { ...modifiers, target: EDITABLE_TARGET });
+}
+
+function preventableEvent(
+  event: ShortcutKeyEvent,
+  calls: string[],
+): ShortcutKeyEvent & { preventDefault(): void } {
+  return { ...event, preventDefault: () => calls.push("preventDefault") };
+}
+
 test("defaults cover every command", () => {
-  assert.equal(SHORTCUT_COMMANDS.length, 14);
+  assert.equal(SHORTCUT_COMMANDS.length, 16);
   for (const command of SHORTCUT_COMMANDS) {
     assert.ok(DEFAULT_SHORTCUTS[command], `missing default for ${command}`);
     assert.equal(DEFAULT_SHORTCUTS[command].command, command);
@@ -151,7 +169,7 @@ test("matchCommand rejects different modifier combinations", () => {
   assert.equal(matchCommand(keyEvent("n", { ctrlKey: true, shiftKey: true }), map), null);
   assert.equal(matchCommand(keyEvent("n", { ctrlKey: true, altKey: true }), map), null);
   assert.equal(matchCommand(keyEvent("n"), map), null);
-  assert.equal(matchCommand(keyEvent("z", { ctrlKey: true }), map), null);
+  assert.equal(matchCommand(keyEvent("q", { ctrlKey: true }), map), null);
 });
 
 test("editable targets are ignored while typing", () => {
@@ -238,4 +256,194 @@ test("reset removes stored overrides", () => {
   resetShortcuts(storage);
   assert.equal(storage.getItem(SHORTCUT_STORAGE_KEY), null);
   assert.deepEqual(loadShortcuts(defaultShortcutMap(), storage), defaultShortcutMap());
+});
+
+test("undo and redo ship with history defaults", () => {
+  assert.deepEqual(DEFAULT_SHORTCUTS.undo, {
+    command: "undo",
+    key: "z",
+    ctrlOrMeta: true,
+    shift: false,
+    alt: false,
+  });
+  assert.deepEqual(DEFAULT_SHORTCUTS.redo, {
+    command: "redo",
+    key: "y",
+    ctrlOrMeta: true,
+    shift: false,
+    alt: false,
+  });
+  assert.equal(COMMAND_LABELS.undo, "Undo");
+  assert.equal(COMMAND_LABELS.redo, "Redo");
+});
+
+test("existing defaults stay unchanged", () => {
+  const expected: Record<string, unknown> = {
+    newInvestigation: {
+      command: "newInvestigation",
+      key: "n",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+    openInvestigation: {
+      command: "openInvestigation",
+      key: "o",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+    addEntity: {
+      command: "addEntity",
+      key: "a",
+      ctrlOrMeta: true,
+      shift: true,
+      alt: false,
+    },
+    addLink: {
+      command: "addLink",
+      key: "l",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+    deleteSelection: {
+      command: "deleteSelection",
+      key: "delete",
+      ctrlOrMeta: false,
+      shift: false,
+      alt: false,
+    },
+    runTransform: {
+      command: "runTransform",
+      key: "enter",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+    openFilters: {
+      command: "openFilters",
+      key: "f",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+    toggleLogs: {
+      command: "toggleLogs",
+      key: "j",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+    togglePalette: {
+      command: "togglePalette",
+      key: "b",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+    toggleInspector: {
+      command: "toggleInspector",
+      key: "i",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+    openSettings: {
+      command: "openSettings",
+      key: ",",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+    layoutGrid: {
+      command: "layoutGrid",
+      key: "1",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+    layoutConcentric: {
+      command: "layoutConcentric",
+      key: "2",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+    layoutBreadthfirst: {
+      command: "layoutBreadthfirst",
+      key: "3",
+      ctrlOrMeta: true,
+      shift: false,
+      alt: false,
+    },
+  };
+  for (const [command, binding] of Object.entries(expected)) {
+    assert.deepEqual(DEFAULT_SHORTCUTS[command as ShortcutCommand], binding);
+  }
+});
+
+test("unmatched events do nothing", () => {
+  const decision = decideShortcutEvent(keyEvent("q", { ctrlKey: true }), defaultShortcutMap());
+  assert.deepEqual(decision, { command: null, preventDefault: false, runCommand: false });
+});
+
+test("matched chords outside editable targets run commands", () => {
+  const map = defaultShortcutMap();
+  assert.deepEqual(decideShortcutEvent(keyEvent("z", { ctrlKey: true }), map), {
+    command: "undo",
+    preventDefault: true,
+    runCommand: true,
+  });
+  assert.deepEqual(decideShortcutEvent(keyEvent("y", { metaKey: true }), map), {
+    command: "redo",
+    preventDefault: true,
+    runCommand: true,
+  });
+});
+
+test("editable targets keep native undo and redo", () => {
+  const map = defaultShortcutMap();
+  const undo = decideShortcutEvent(editableEvent("z", { ctrlKey: true }), map);
+  assert.equal(undo.preventDefault, false);
+  assert.equal(undo.runCommand, false);
+  assert.deepEqual(decideShortcutEvent(editableEvent("z", { ctrlKey: true, shiftKey: true }), map), {
+    command: null,
+    preventDefault: false,
+    runCommand: false,
+  });
+});
+
+test("editable targets block browser history redo but never run app commands", () => {
+  const decision = decideShortcutEvent(editableEvent("y", { ctrlKey: true }), defaultShortcutMap());
+  assert.equal(decision.command, "redo");
+  assert.equal(decision.preventDefault, true);
+  assert.equal(decision.runCommand, false);
+});
+
+test("editable targets keep native delete", () => {
+  const decision = decideShortcutEvent(editableEvent("Delete"), defaultShortcutMap());
+  assert.equal(decision.preventDefault, false);
+  assert.equal(decision.runCommand, false);
+});
+
+test("editable targets block browser-reserved chords", () => {
+  const decision = decideShortcutEvent(editableEvent("n", { ctrlKey: true }), defaultShortcutMap());
+  assert.equal(decision.command, "newInvestigation");
+  assert.equal(decision.preventDefault, true);
+  assert.equal(decision.runCommand, false);
+});
+
+test("matched chords prevent default before the handler runs", () => {
+  const calls: string[] = [];
+  const event = preventableEvent(keyEvent("z", { ctrlKey: true }), calls);
+  handleShortcutEvent(event, defaultShortcutMap(), { undo: () => calls.push("undo") });
+  assert.deepEqual(calls, ["preventDefault", "undo"]);
+});
+
+test("editable targets never run app commands", () => {
+  const calls: string[] = [];
+  const event = preventableEvent(editableEvent("z", { ctrlKey: true }), calls);
+  handleShortcutEvent(event, defaultShortcutMap(), { undo: () => calls.push("undo") });
+  assert.deepEqual(calls, []);
 });
