@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CollapsiblePaneSection } from "./CollapsiblePaneSection";
 import { LogDrawer } from "./logDrawer";
 import { MenuBar, type MenuDefinition } from "./menuBar";
+import { PaneResizer } from "./PaneResizer";
+import {
+  clampPaneWidth,
+  readPaneSections,
+  readPaneWidths,
+  writePaneSections,
+  writePaneWidths,
+  type PaneSectionId,
+  type PaneSectionState,
+  type PaneSide,
+  type PaneWidth,
+} from "./paneLayout";
 import { StatusBar } from "./statusBar";
 import { TOOLBAR_ICONS, Toolbar, type ToolbarAction } from "./toolbar";
 import { GraphAdapter } from "../graph/cytoscapeAdapter";
@@ -48,6 +61,35 @@ export function AppShell(): React.ReactElement {
   const [linkMode, setLinkMode] = useState(false);
   const [linkSourceId, setLinkSourceId] = useState<string | null>(null);
   const [linkLabel, setLinkLabel] = useState("");
+  const [paneWidths, setPaneWidths] = useState<PaneWidth>(() => readPaneWidths());
+  const [collapsedSections, setCollapsedSections] = useState<PaneSectionState>(() =>
+    readPaneSections(),
+  );
+
+  const setPaneWidth = useCallback((side: PaneSide, width: number) => {
+    setPaneWidths((current) => {
+      const next = { ...current, [side]: clampPaneWidth(side, width) };
+      writePaneWidths(next);
+      return next;
+    });
+  }, []);
+
+  const togglePaneSection = useCallback((id: PaneSectionId) => {
+    setCollapsedSections((current) => {
+      const next = { ...current, [id]: !current[id] };
+      writePaneSections(next);
+      return next;
+    });
+  }, []);
+
+  const workspaceStyle = useMemo(
+    () =>
+      ({
+        "--panel-left-width": `${paneWidths.left}px`,
+        "--panel-right-width": `${paneWidths.right}px`,
+      }) as React.CSSProperties,
+    [paneWidths],
+  );
 
   const selectedEntityId = state.selection.entityIds[0];
   const selectedEntity = useMemo(
@@ -562,19 +604,41 @@ export function AppShell(): React.ReactElement {
     <div className="shell">
       <MenuBar menus={menus} />
       <Toolbar actions={toolbarActions} />
-      <div className="shell__workspace">
+      <div className="shell__workspace" style={workspaceStyle}>
         {state.panels.palette ? (
           <aside className="shell__side shell__side--left" aria-label="Left panels">
-            <InvestigationPicker
-              investigations={state.investigations}
-              activeId={state.activeInvestigationId}
-              onOpen={openInvestigation}
-              onCreate={createInvestigation}
-              onRename={renameInvestigation}
-              onDelete={deleteInvestigation}
-            />
-            <EntityPalette entityTypes={state.entityTypes} onAdd={addEntity} />
+            <CollapsiblePaneSection
+              id="investigations"
+              title="Investigations"
+              collapsed={collapsedSections.investigations}
+              onToggle={togglePaneSection}
+            >
+              <InvestigationPicker
+                investigations={state.investigations}
+                activeId={state.activeInvestigationId}
+                onOpen={openInvestigation}
+                onCreate={createInvestigation}
+                onRename={renameInvestigation}
+                onDelete={deleteInvestigation}
+              />
+            </CollapsiblePaneSection>
+            <CollapsiblePaneSection
+              id="entities"
+              title="Entities"
+              collapsed={collapsedSections.entities}
+              onToggle={togglePaneSection}
+            >
+              <EntityPalette entityTypes={state.entityTypes} onAdd={addEntity} />
+            </CollapsiblePaneSection>
           </aside>
+        ) : null}
+
+        {state.panels.palette ? (
+          <PaneResizer
+            side="left"
+            width={paneWidths.left}
+            onWidthChange={(width) => setPaneWidth("left", width)}
+          />
         ) : null}
 
         <main className="shell__main">
@@ -713,18 +777,35 @@ export function AppShell(): React.ReactElement {
         </main>
 
         {state.panels.inspector ? (
+          <PaneResizer
+            side="right"
+            width={paneWidths.right}
+            onWidthChange={(width) => setPaneWidth("right", width)}
+          />
+        ) : null}
+
+        {state.panels.inspector ? (
           <aside className="shell__side shell__side--right" aria-label="Right panels">
-            <Inspector
-              entity={selectedEntity}
-              observations={state.graph.observations}
-              runs={state.runs}
-              edges={state.graph.edges}
-              onDelete={deleteSelectedEntity}
-            />
-            <section className="panel" aria-label="Transforms">
-              <header className="panel__header">
-                <h2 className="panel__title">Transforms</h2>
-              </header>
+            <CollapsiblePaneSection
+              id="inspector"
+              title="Inspector"
+              collapsed={collapsedSections.inspector}
+              onToggle={togglePaneSection}
+            >
+              <Inspector
+                entity={selectedEntity}
+                observations={state.graph.observations}
+                runs={state.runs}
+                edges={state.graph.edges}
+                onDelete={deleteSelectedEntity}
+              />
+            </CollapsiblePaneSection>
+            <CollapsiblePaneSection
+              id="transforms"
+              title="Transforms"
+              collapsed={collapsedSections.transforms}
+              onToggle={togglePaneSection}
+            >
               <div className="panel__body">
                 <TransformMenu
                   plugins={state.plugins}
@@ -735,19 +816,23 @@ export function AppShell(): React.ReactElement {
                   disabled={state.activeInvestigationId === null}
                 />
               </div>
-            </section>
-            <section className="panel" aria-label="Runs">
-              <header className="panel__header">
-                <h2 className="panel__title">Runs</h2>
-              </header>
+            </CollapsiblePaneSection>
+            <CollapsiblePaneSection
+              id="runs"
+              title="Runs"
+              collapsed={collapsedSections.runs}
+              onToggle={togglePaneSection}
+            >
               <div className="panel__body">
                 <RunStatus runs={state.runs} />
               </div>
-            </section>
-            <section className="panel" aria-label="Search results">
-              <header className="panel__header">
-                <h2 className="panel__title">Results</h2>
-              </header>
+            </CollapsiblePaneSection>
+            <CollapsiblePaneSection
+              id="results"
+              title="Results"
+              collapsed={collapsedSections.results}
+              onToggle={togglePaneSection}
+            >
               <div className="panel__body">
                 <label className="field">
                   Filter by type
@@ -800,7 +885,7 @@ export function AppShell(): React.ReactElement {
                   </p>
                 ) : null}
               </div>
-            </section>
+            </CollapsiblePaneSection>
           </aside>
         ) : null}
       </div>
