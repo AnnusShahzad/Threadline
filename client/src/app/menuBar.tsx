@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { ariaKeyShortcutsFromLabel } from "../shortcuts/keys";
+import "../styles/shortcuts.css";
 
 export type MenuItem = {
   id: string;
@@ -8,6 +10,10 @@ export type MenuItem = {
   checkRole?: "menuitemcheckbox" | "menuitemradio";
   checked?: boolean;
   separatorBefore?: boolean;
+  /** Visible shortcut hint, for example "Ctrl+N". */
+  shortcutLabel?: string;
+  /** ARIA key token, for example "Control+N". */
+  ariaKeyShortcuts?: string;
   onSelect?(): void;
 };
 
@@ -208,6 +214,12 @@ export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
                       aria-checked={
                         item.checkRole === undefined ? undefined : (item.checked ?? false)
                       }
+                      aria-keyshortcuts={
+                        item.ariaKeyShortcuts ??
+                        (item.shortcutLabel === undefined
+                          ? undefined
+                          : ariaKeyShortcutsFromLabel(item.shortcutLabel))
+                      }
                       tabIndex={index === activeIndex ? 0 : -1}
                       ref={(node) => {
                         if (node === null) {
@@ -223,6 +235,9 @@ export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
                         {item.checked === true ? "✓" : ""}
                       </span>
                       {item.label}
+                      {item.shortcutLabel === undefined ? null : (
+                        <span className="menu-bar__shortcut">{item.shortcutLabel}</span>
+                      )}
                     </button>
                   </Fragment>
                 ))}

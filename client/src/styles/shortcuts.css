@@ -1,0 +1,89 @@
+/* Shortcut settings and menu shortcut hints. */
+
+.shortcut-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.shortcut-settings__hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.shortcut-settings__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shortcut-settings__row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-small);
+}
+
+.shortcut-settings__row:hover {
+  background: var(--surface-hover);
+}
+
+.shortcut-settings__command {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.shortcut-settings__binding {
+  min-width: 132px;
+  min-height: 28px;
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-small);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.shortcut-settings__binding:hover {
+  border-color: var(--border-strong);
+}
+
+.shortcut-settings__binding:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.shortcut-settings__binding[data-recording="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.shortcut-settings__error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.shortcut-settings__status {
+  margin: 0;
+  min-height: 1rem;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.menu-bar__shortcut {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
