@@ -9,14 +9,20 @@ export type SettingsDialogProps = {
   available: boolean;
   error: string | null;
   onClose(): void;
-  onPut(settingId: string, value: string): void;
+  onPut(settingId: string, value: string): Promise<boolean>;
   onDelete(settingId: string): void;
   onRefresh(): void;
 };
 
 /** Settings grouped per plugin; secret values are never read back. */
-export function SettingsDialog({
-  open,
+export function SettingsDialog(props: SettingsDialogProps): React.ReactElement | null {
+  if (!props.open) {
+    return null;
+  }
+  return <SettingsDialogContent {...props} />;
+}
+
+function SettingsDialogContent({
   plugins,
   settings,
   available,
@@ -25,12 +31,10 @@ export function SettingsDialog({
   onPut,
   onDelete,
   onRefresh,
-}: SettingsDialogProps): React.ReactElement | null {
+}: Omit<SettingsDialogProps, "open">): React.ReactElement {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-
-  if (!open) {
-    return null;
-  }
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
 
   const grouped = plugins
     .map((plugin) => ({
@@ -39,16 +43,47 @@ export function SettingsDialog({
     }))
     .filter((group) => group.items.length > 0);
 
+  const saveSetting = async (setting: SettingDescriptor, value: string): Promise<void> => {
+    setSaveError(null);
+    setSavingId(setting.setting_id);
+    try {
+      const saved = await onPut(setting.setting_id, value);
+      if (!saved) {
+        setSaveError(`Could not store ${setting.label}. Value was kept.`);
+        return;
+      }
+      setDrafts((current) => {
+        if (current[setting.setting_id] !== value) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[setting.setting_id];
+        return next;
+      });
+    } catch {
+      setSaveError(`Could not store ${setting.label}. Value was kept.`);
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   return (
     <Dialog
       title="Settings"
       onClose={onClose}
       banner={
-        available === false ? (
-          <p className="dialog__error" role="alert">
-            Credential storage unavailable: {error ?? "unknown error"}. Keyed transforms stay disabled.
-          </p>
-        ) : null
+        <>
+          {available === false ? (
+            <p className="dialog__error" role="alert">
+              Credential storage unavailable: {error ?? "unknown error"}. Keyed transforms stay disabled.
+            </p>
+          ) : null}
+          {saveError === null ? null : (
+            <p className="dialog__error" role="alert">
+              {saveError}
+            </p>
+          )}
+        </>
       }
       footer={
         <>
@@ -71,6 +106,7 @@ export function SettingsDialog({
             </h3>
             {items.map((setting) => {
               const draft = drafts[setting.setting_id] ?? "";
+              const saving = savingId === setting.setting_id;
               return (
                 <div className="settings__item" key={setting.setting_id}>
                   <div className="settings__meta">
@@ -84,11 +120,10 @@ export function SettingsDialog({
                     className="settings__form"
                     onSubmit={(event) => {
                       event.preventDefault();
-                      if (draft.trim() === "") {
+                      if (draft.trim() === "" || saving) {
                         return;
                       }
-                      onPut(setting.setting_id, draft);
-                      setDrafts((current) => ({ ...current, [setting.setting_id]: "" }));
+                      void saveSetting(setting, draft);
                     }}
                   >
                     <label className="field">
@@ -107,8 +142,8 @@ export function SettingsDialog({
                         }
                       />
                     </label>
-                    <button type="submit" className="button">
-                      Save
+                    <button type="submit" className="button" disabled={saving}>
+                      {saving ? "Saving" : "Save"}
                     </button>
                     <button
                       type="button"

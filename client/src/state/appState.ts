@@ -98,16 +98,32 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "investigations/set":
       return { ...state, investigations: action.investigations };
     case "investigation/active":
-      return { ...state, activeInvestigationId: action.id };
+      return {
+        ...state,
+        activeInvestigationId: action.id,
+        graph: { ...EMPTY_GRAPH, investigation_id: action.id ?? "" },
+        selection: { entityIds: [], edgeIds: [] },
+        runs: [],
+        highlightedEntityIds: [],
+      };
     case "investigation/upsert": {
       const existing = state.investigations.filter((item) => item.id !== action.investigation.id);
       return { ...state, investigations: [...existing, action.investigation] };
     }
     case "investigation/remove": {
       const investigations = state.investigations.filter((item) => item.id !== action.id);
-      const activeInvestigationId =
-        state.activeInvestigationId === action.id ? null : state.activeInvestigationId;
-      return { ...state, investigations, activeInvestigationId };
+      if (state.activeInvestigationId !== action.id) {
+        return { ...state, investigations };
+      }
+      return {
+        ...state,
+        investigations,
+        activeInvestigationId: null,
+        graph: EMPTY_GRAPH,
+        selection: { entityIds: [], edgeIds: [] },
+        runs: [],
+        highlightedEntityIds: [],
+      };
     }
     case "graph/set":
       return { ...state, graph: action.graph };
@@ -121,6 +137,12 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         selection: { entityIds: action.entityIds, edgeIds: action.edgeIds },
       };
     case "runs/upsert": {
+      if (
+        state.activeInvestigationId === null ||
+        action.run.investigation_id !== state.activeInvestigationId
+      ) {
+        return state;
+      }
       const existing = state.runs.filter((run) => run.id !== action.run.id);
       return { ...state, runs: [...existing, action.run] };
     }

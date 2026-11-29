@@ -46,7 +46,7 @@ export type AppCommands = {
   loadPlugins(): Promise<void>;
   refreshPlugins(): Promise<void>;
   refreshSettings(): Promise<void>;
-  putSetting(settingId: string, value: string): Promise<void>;
+  putSetting(settingId: string, value: string): Promise<boolean>;
   deleteSetting(settingId: string): Promise<void>;
   startTransform(transformId: string, entityId: string): Promise<void>;
   setLayout(layout: LayoutName): void;
@@ -69,6 +69,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
   const [state, dispatch] = useReducer(appReducer, initialState);
   const stateRef = useRef(state);
   const graphRequests = useRef(new GraphRequestGate());
+  const investigationEpoch = useRef(0);
   stateRef.current = state;
 
   const log = useCallback((entry: Omit<LogEntry, "id" | "at">) => {
@@ -128,10 +129,9 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
 
   const openInvestigation = useCallback(
     async (id: string) => {
+      investigationEpoch.current += 1;
       graphRequests.current.activate(id);
       dispatch({ kind: "investigation/active", id });
-      dispatch({ kind: "selection/set", entityIds: [], edgeIds: [] });
-      dispatch({ kind: "graph/set", graph: { ...initialState.graph, investigation_id: id } });
       await loadGraph(id);
     },
     [loadGraph],
@@ -169,6 +169,9 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       try {
         await api.deleteInvestigation(id);
         graphRequests.current.deactivate(id);
+        if (stateRef.current.activeInvestigationId === id) {
+          investigationEpoch.current += 1;
+        }
         dispatch({ kind: "investigation/remove", id });
         log({ severity: "info", message: "Deleted investigation" });
       } catch (error) {
@@ -298,13 +301,15 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
   }, [fail]);
 
   const putSetting = useCallback(
-    async (settingId: string, value: string) => {
+    async (settingId: string, value: string): Promise<boolean> => {
       try {
         await api.putSetting(settingId, value);
         log({ severity: "success", message: `Stored setting ${settingId}` });
         await refreshSettings();
+        return true;
       } catch (error) {
         fail("Storing setting", error);
+        return false;
       }
     },
     [fail, log, refreshSettings],
@@ -323,35 +328,47 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
     [fail, log, refreshSettings],
   );
 
-  const pollRun = useCallback(async (runId: string): Promise<TransformRun> => {
-    const deadline = performance.now() + RUN_POLL_TIMEOUT_MS;
-    for (;;) {
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) {
-        throw new Error(`transform run ${runId} did not finish within 120 seconds`);
-      }
-      let run: TransformRun;
-      try {
-        run = await api.fetchTransformRun(runId, AbortSignal.timeout(remaining));
-      } catch (error) {
-        if (performance.now() >= deadline) {
+  const pollRun = useCallback(
+    async (runId: string, investigationId: string, epoch: number): Promise<TransformRun | null> => {
+      const isCurrent = (): boolean =>
+        stateRef.current.activeInvestigationId === investigationId &&
+        investigationEpoch.current === epoch;
+      const deadline = performance.now() + RUN_POLL_TIMEOUT_MS;
+      for (;;) {
+        if (!isCurrent()) {
+          return null;
+        }
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) {
           throw new Error(`transform run ${runId} did not finish within 120 seconds`);
         }
-        throw error;
+        let run: TransformRun;
+        try {
+          run = await api.fetchTransformRun(runId, AbortSignal.timeout(remaining));
+        } catch (error) {
+          if (performance.now() >= deadline) {
+            throw new Error(`transform run ${runId} did not finish within 120 seconds`);
+          }
+          throw error;
+        }
+        if (!isCurrent()) {
+          return null;
+        }
+        dispatch({ kind: "runs/upsert", run });
+        const status: string = run.status;
+        if (status === "succeeded" || status === "failed") {
+          return run;
+        }
+        if (status !== "queued" && status !== "running") {
+          throw new Error(`transform run ${runId} has unknown status ${status}`);
+        }
+        await new Promise((resolve) => {
+          window.setTimeout(resolve, Math.min(RUN_POLL_INTERVAL_MS, remaining));
+        });
       }
-      dispatch({ kind: "runs/upsert", run });
-      const status: string = run.status;
-      if (status === "succeeded" || status === "failed") {
-        return run;
-      }
-      if (status !== "queued" && status !== "running") {
-        throw new Error(`transform run ${runId} has unknown status ${status}`);
-      }
-      await new Promise((resolve) => {
-        window.setTimeout(resolve, Math.min(RUN_POLL_INTERVAL_MS, remaining));
-      });
-    }
-  }, []);
+    },
+    [],
+  );
 
   const startTransform = useCallback(
     async (transformId: string, entityId: string) => {
@@ -360,14 +377,28 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
         log({ severity: "warning", message: "Open an investigation before running transforms" });
         return;
       }
+      const epoch = investigationEpoch.current;
+      const isCurrent = (): boolean =>
+        stateRef.current.activeInvestigationId === id && investigationEpoch.current === epoch;
+      const before = new Set(
+        stateRef.current.graph.entities
+          .filter((entity) => entity.investigation_id === id)
+          .map((entity) => entity.id),
+      );
       try {
         const accepted = await api.startTransformRun({
           investigation_id: id,
           entity_id: entityId,
           transform_id: transformId,
         });
+        if (!isCurrent()) {
+          return;
+        }
         log({ severity: "info", message: `Queued transform ${transformId}`, runId: accepted.run_id });
-        const run = await pollRun(accepted.run_id);
+        const run = await pollRun(accepted.run_id, id, epoch);
+        if (run === null || !isCurrent()) {
+          return;
+        }
         if (run.status === "failed") {
           const reason = run.error_message ?? run.error_code ?? "unknown error";
           log({
@@ -381,16 +412,19 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
           });
           return;
         }
-        const before = new Set(stateRef.current.graph.entities.map((entity) => entity.id));
         const graph = await loadGraph(id);
-        if (graph === null) {
+        if (graph === null || !isCurrent() || graph.investigation_id !== id) {
           return;
         }
         const added = graph.entities
           .filter((entity) => !before.has(entity.id))
           .map((entity) => entity.id);
         dispatch({ kind: "highlight/set", entityIds: added });
-        window.setTimeout(() => dispatch({ kind: "highlight/set", entityIds: [] }), 2500);
+        window.setTimeout(() => {
+          if (isCurrent()) {
+            dispatch({ kind: "highlight/set", entityIds: [] });
+          }
+        }, 2500);
         log({
           severity: "success",
           message: `Transform ${transformId} added ${run.entity_count} entities and ${run.edge_count} edges`,

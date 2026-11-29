@@ -4,15 +4,15 @@ import type { LogEntry } from "../state/appState";
 export type LogDrawerProps = {
   logs: LogEntry[];
   onClear(): void;
-  onCollapse(): void;
 };
 
 type SeverityFilter = "all" | LogEntry["severity"];
 
 /** Bounded client log drawer; values from the server never include secrets. */
-export function LogDrawer({ logs, onClear, onCollapse }: LogDrawerProps): React.ReactElement {
+export function LogDrawer({ logs, onClear }: LogDrawerProps): React.ReactElement {
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [pluginId, setPluginId] = useState<string>("all");
+  const [runId, setRunId] = useState<string>("all");
   const [collapsed, setCollapsed] = useState(false);
 
   const pluginIds = useMemo(() => {
@@ -20,6 +20,16 @@ export function LogDrawer({ logs, onClear, onCollapse }: LogDrawerProps): React.
     for (const entry of logs) {
       if (entry.pluginId !== undefined) {
         ids.add(entry.pluginId);
+      }
+    }
+    return [...ids].sort();
+  }, [logs]);
+
+  const runIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of logs) {
+      if (entry.runId !== undefined) {
+        ids.add(entry.runId);
       }
     }
     return [...ids].sort();
@@ -34,13 +44,16 @@ export function LogDrawer({ logs, onClear, onCollapse }: LogDrawerProps): React.
         if (pluginId !== "all" && entry.pluginId !== pluginId) {
           return false;
         }
+        if (runId !== "all" && entry.runId !== runId) {
+          return false;
+        }
         return true;
       }),
-    [logs, pluginId, severity],
+    [logs, pluginId, runId, severity],
   );
 
   return (
-    <section className="log-drawer" aria-label="Client log">
+    <section className="log-drawer" aria-label="Client log" data-collapsed={collapsed}>
       <div className="log-drawer__bar">
         <h2 className="log-drawer__title">Log</h2>
         <label className="log-drawer__filter">
@@ -67,6 +80,17 @@ export function LogDrawer({ logs, onClear, onCollapse }: LogDrawerProps): React.
             ))}
           </select>
         </label>
+        <label className="log-drawer__filter">
+          Run
+          <select value={runId} onChange={(event) => setRunId(event.target.value)}>
+            <option value="all">All</option>
+            {runIds.map((id) => (
+              <option key={id} value={id}>
+                {id.slice(0, 8)}
+              </option>
+            ))}
+          </select>
+        </label>
         <button type="button" className="log-drawer__clear" onClick={onClear}>
           Clear
         </button>
@@ -74,9 +98,9 @@ export function LogDrawer({ logs, onClear, onCollapse }: LogDrawerProps): React.
           type="button"
           className="log-drawer__clear"
           aria-expanded={!collapsed}
-          onClick={() => (collapsed ? setCollapsed(false) : onCollapse())}
+          onClick={() => setCollapsed((current) => !current)}
         >
-          {collapsed ? "Expand" : "Collapse"}
+          {collapsed ? "Expand" : "Hide"}
         </button>
       </div>
       {collapsed ? null : (

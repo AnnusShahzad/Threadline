@@ -15,9 +15,33 @@ import { applicableTransforms, TransformMenu } from "../panels/TransformMenu";
 import { useApp } from "../state/AppContext";
 import type { LayoutName } from "../state/appState";
 
+function moveContextMenuFocus(menu: HTMLElement, key: string): void {
+  const enabled = [
+    ...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'),
+  ];
+  if (enabled.length === 0) {
+    return;
+  }
+  const current = enabled.indexOf(document.activeElement as HTMLButtonElement);
+  let nextIndex: number;
+  if (key === "Home") {
+    nextIndex = 0;
+  } else if (key === "End") {
+    nextIndex = enabled.length - 1;
+  } else if (current < 0) {
+    nextIndex = key === "ArrowUp" ? enabled.length - 1 : 0;
+  } else {
+    const delta = key === "ArrowUp" ? -1 : 1;
+    nextIndex = (current + delta + enabled.length) % enabled.length;
+  }
+  enabled[nextIndex]?.focus();
+}
+
 export function AppShell(): React.ReactElement {
   const { state, commands } = useApp();
   const adapterRef = useRef<GraphAdapter | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const contextMenuReturnFocusRef = useRef<HTMLElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
@@ -51,19 +75,59 @@ export function AppShell(): React.ReactElement {
     [],
   );
 
+  const closeContextMenu = useCallback((restoreFocus: boolean) => {
+    const returnFocus = contextMenuReturnFocusRef.current;
+    contextMenuReturnFocusRef.current = null;
+    setContextMenu(null);
+    if (restoreFocus && returnFocus?.isConnected === true) {
+      returnFocus.focus();
+    }
+  }, []);
+
   /** Opens the same context menu from the keyboard, anchored to the selected node. */
   const openContextMenuFor = useCallback((entityId: string) => {
     const position = adapterRef.current?.nodePosition(entityId);
     if (position === undefined || position === null) {
       return;
     }
+    const active = document.activeElement;
+    contextMenuReturnFocusRef.current = active instanceof HTMLElement ? active : null;
     setContextMenu({ entityId, ...position });
   }, []);
+
+  const openPointerContextMenu = useCallback((target: ContextMenuTarget) => {
+    contextMenuReturnFocusRef.current = document.querySelector<HTMLElement>(".graph-canvas__surface");
+    setContextMenu(target);
+  }, []);
+
+  useEffect(() => {
+    if (contextMenu === null) {
+      return;
+    }
+    contextMenuRef.current
+      ?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')
+      ?.focus();
+  }, [contextMenu]);
+
+  useEffect(() => {
+    if (contextMenu === null) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent): void => {
+      if (contextMenuRef.current?.contains(event.target as Node) === true) {
+        return;
+      }
+      closeContextMenu(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [closeContextMenu, contextMenu]);
 
   const startLink = useCallback(() => {
     setLinkMode(true);
     setLinkSourceId(null);
     setLinkLabel("");
+    commands.select([], []);
     commands.log({ severity: "info", message: "Link mode: pick the source entity" });
   }, [commands]);
 
@@ -431,10 +495,10 @@ export function AppShell(): React.ReactElement {
     });
   }, [state.filter, state.graph.entities]);
 
-  const contextTransforms = useMemo(
-    () => applicableTransforms(state.plugins, selectedTypeId),
-    [selectedTypeId, state.plugins],
-  );
+  const contextTransforms = useMemo(() => {
+    const contextEntity = state.graph.entities.find((entity) => entity.id === contextMenu?.entityId);
+    return applicableTransforms(state.plugins, contextEntity?.type ?? selectedTypeId);
+  }, [contextMenu?.entityId, selectedTypeId, state.graph.entities, state.plugins]);
 
   const openInvestigation = useCallback((id: string) => void commands.openInvestigation(id), [commands]);
   const createInvestigation = useCallback((title: string) => void commands.createInvestigation(title), [commands]);
@@ -499,7 +563,7 @@ export function AppShell(): React.ReactElement {
 
           <GraphCanvas
             adapterRef={adapterRef}
-            onContextMenu={setContextMenu}
+            onContextMenu={openPointerContextMenu}
             onRequestContextMenu={openContextMenuFor}
           />
 
@@ -508,22 +572,30 @@ export function AppShell(): React.ReactElement {
               className="context-menu"
               role="menu"
               aria-label="Entity actions"
-              ref={(node) => {
-                if (node !== null) {
-                  node.focus();
-                }
-              }}
+              ref={contextMenuRef}
               tabIndex={-1}
               style={{ left: `${contextMenu.clientX}px`, top: `${contextMenu.clientY}px` }}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   event.preventDefault();
-                  setContextMenu(null);
+                  closeContextMenu(true);
+                  return;
+                }
+                if (
+                  event.key === "ArrowDown" ||
+                  event.key === "ArrowUp" ||
+                  event.key === "Home" ||
+                  event.key === "End"
+                ) {
+                  event.preventDefault();
+                  moveContextMenuFocus(event.currentTarget, event.key);
                 }
               }}
             >
               {contextTransforms.length === 0 ? (
-                <p className="context-menu__empty">No transform for this type.</p>
+                <button type="button" role="menuitem" className="context-menu__item" disabled>
+                  No transform for this type.
+                </button>
               ) : (
                 contextTransforms.map(({ plugin, transform, missingSettings }) => (
                   <button
@@ -662,13 +734,7 @@ export function AppShell(): React.ReactElement {
         ) : null}
       </div>
 
-      {state.panels.logs ? (
-        <LogDrawer
-          logs={state.logs}
-          onClear={commands.clearLogs}
-          onCollapse={() => commands.togglePanel("logs")}
-        />
-      ) : null}
+      {state.panels.logs ? <LogDrawer logs={state.logs} onClear={commands.clearLogs} /> : null}
       <StatusBar state={state} onToggleLogs={() => commands.togglePanel("logs")} />
 
       <SettingsDialog
@@ -678,7 +744,7 @@ export function AppShell(): React.ReactElement {
         available={state.settings.available}
         error={state.settings.error}
         onClose={() => setSettingsOpen(false)}
-        onPut={(id, value) => void commands.putSetting(id, value)}
+        onPut={(id, value) => commands.putSetting(id, value)}
         onDelete={(id) => void commands.deleteSetting(id)}
         onRefresh={() => void commands.refreshSettings()}
       />

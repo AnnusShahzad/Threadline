@@ -14,23 +14,31 @@ export type DialogProps = {
 /** Modal dialog with focus containment, initial focus, and Escape to close. */
 export function Dialog({ title, onClose, children, footer, banner }: DialogProps): React.ReactElement {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const didFocusInitialControl = useRef(false);
   const titleId = `dialog-${title.toLowerCase().replace(/[^a-z]+/g, "-")}`;
+  onCloseRef.current = onClose;
 
   useEffect(() => {
-    const panel = panelRef.current;
-    if (panel === null) {
+    if (didFocusInitialControl.current) {
       return;
     }
-    const first = panel.querySelector<HTMLElement>(FOCUSABLE);
-    first?.focus();
+    didFocusInitialControl.current = true;
+    panelRef.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+  }, []);
 
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab") {
+        return;
+      }
+      const panel = panelRef.current;
+      if (panel === null) {
         return;
       }
       const focusable = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)];
@@ -53,7 +61,7 @@ export function Dialog({ title, onClose, children, footer, banner }: DialogProps
 
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, []);
 
   return (
     <div className="dialog-backdrop" role="presentation" onClick={onClose}>
