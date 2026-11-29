@@ -16,6 +16,7 @@ from threadline.domain import (
     TransformResultPersistence,
     ValidationError,
 )
+from threadline.entities.builtin import normalize_value
 from threadline.storage.database import Database
 from threadline.storage.graph_rows import edge_from_row, encode_properties, entity_from_row
 from threadline.storage.values import require_text, utc_now
@@ -338,11 +339,14 @@ def _entity_candidates(entities: Sequence[EntityDraft]) -> tuple[_EntityCandidat
         if ref in refs:
             raise ConflictError(f"transform result contains duplicate entity ref {ref}")
         refs.add(ref)
+        entity_type = require_text(entity.type_id, "entity type")
         candidates.append(
             _EntityCandidate(
                 ref=ref,
-                entity_type=require_text(entity.type_id, "entity type"),
-                value=require_text(entity.value, "entity value"),
+                entity_type=entity_type,
+                # Transform output joins the same canonical rows as analyst input,
+                # so both paths apply the same normalizer.
+                value=normalize_value(entity_type, require_text(entity.value, "entity value")),
                 properties_json=encode_properties(dict(entity.properties)),
                 created_at=utc_now(),
             )

@@ -9,20 +9,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from threadline.domain import Edge, Entity, GraphSnapshot, ValidationError
-from threadline.entities.builtin import BUILTIN_ENTITY_TYPES
+from threadline.entities.builtin import normalize_value
 from threadline.plugins.registry import PluginRegistryStore
 from threadline.storage.database import Database
 from threadline.storage.graph_repository import GraphRepository
 from threadline_sdk import JSONValue
-
-BUILTIN_NORMALIZERS = {
-    definition.type_id: definition.normalize for definition in BUILTIN_ENTITY_TYPES
-}
-
-
-def _strip(value: str) -> str:
-    """Normalize a plugin type the core cannot interpret."""
-    return value.strip()
 
 
 class GraphService:
@@ -42,9 +33,8 @@ class GraphService:
         """Add one analyst entity with a normalized value."""
         if self._registry.registry.find_entity_type(entity_type) is None:
             raise ValidationError(f"entity type {entity_type} is not registered")
-        normalizer = BUILTIN_NORMALIZERS.get(entity_type, _strip)
         return await self._graph.add_entity(
-            investigation_id, entity_type, normalizer(value), properties
+            investigation_id, entity_type, normalize_value(entity_type, value), properties
         )
 
     async def list_entities(self, investigation_id: str) -> list[Entity]:

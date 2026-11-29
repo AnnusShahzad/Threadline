@@ -7,6 +7,7 @@ shape the analyst did not type.
 from __future__ import annotations
 
 import ipaddress
+from collections.abc import Callable, Mapping
 from urllib.parse import urlsplit, urlunsplit
 
 from threadline_sdk import EntityDefinition, PropertySpec
@@ -150,3 +151,19 @@ BUILTIN_ENTITY_TYPES: tuple[EntityDefinition, ...] = (
     Person(),
     Organization(),
 )
+
+BUILTIN_NORMALIZERS: Mapping[str, Callable[[str], str]] = {
+    definition.type_id: definition.normalize for definition in BUILTIN_ENTITY_TYPES
+}
+
+
+def normalize_value(type_id: str, value: str) -> str:
+    """Canonicalize one entity value for its type.
+
+    Built-in types own their normalizer. Any other type keeps its text with the
+    surrounding whitespace removed, so the same value always reaches the graph.
+    """
+    normalizer = BUILTIN_NORMALIZERS.get(type_id)
+    if normalizer is None:
+        return value.strip()
+    return normalizer(value)

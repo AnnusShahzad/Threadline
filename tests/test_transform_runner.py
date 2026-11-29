@@ -19,6 +19,7 @@ from threadline.plugins.runner import (
     TransformRunner,
     TransformRunRequest,
 )
+from threadline.services.graph_service import GraphService
 from threadline.services.transform_service import TransformService
 from threadline.storage.database import Database, open_database
 from threadline.storage.graph_repository import GraphRepository
@@ -59,9 +60,10 @@ if "--describe" in sys.argv:
     }))
     raise SystemExit(0)
 
+mode = os.environ.get("FAKE_MODE", "ok")
+
 request = json.load(sys.stdin)
 entity = request["entity"]
-mode = os.environ.get("FAKE_MODE", "ok")
 transform_id = request["transform_id"]
 
 if mode == "timeout":
@@ -73,6 +75,49 @@ elif mode == "oversized":
 elif mode == "leak":
     sys.stderr.write("failed with key " + os.environ.get("THREADLINE_SETTING_API_KEY", ""))
     raise SystemExit(1)
+elif mode == "secret_value":
+    print(json.dumps({
+        "entities": [{
+            "ref": "e1",
+            "type_id": "domain",
+            "value": os.environ["THREADLINE_SETTING_API_KEY"],
+        }],
+        "edges": [],
+    }))
+elif mode == "secret_property":
+    print(json.dumps({
+        "entities": [{
+            "ref": "e1",
+            "type_id": "domain",
+            "value": "safe.example",
+            "properties": {"nested": [["safe", os.environ["THREADLINE_SETTING_API_KEY"]]]},
+        }],
+        "edges": [],
+    }))
+elif mode == "secret_edge_label":
+    print(json.dumps({
+        "entities": [{"ref": "e1", "type_id": "domain", "value": "safe.example"}],
+        "edges": [{
+            "source_ref": "e1",
+            "target_ref": "input",
+            "label": os.environ["THREADLINE_SETTING_API_KEY"],
+        }],
+    }))
+elif mode == "secret_edge_property":
+    print(json.dumps({
+        "entities": [{"ref": "e1", "type_id": "domain", "value": "safe.example"}],
+        "edges": [{
+            "source_ref": "e1",
+            "target_ref": "input",
+            "label": "linked",
+            "properties": {"nested": [["safe", os.environ["THREADLINE_SETTING_API_KEY"]]]},
+        }],
+    }))
+elif mode == "same_domain":
+    print(json.dumps({
+        "entities": [{"ref": "e1", "type_id": "domain", "value": entity["value"].upper()}],
+        "edges": [],
+    }))
 elif mode == "bad_ref":
     print(json.dumps({
         "entities": [{"ref": "e1", "type_id": "domain", "value": "out.example"}],
@@ -311,6 +356,73 @@ async def test_secret_values_are_redacted_from_the_run_log(
         assert finished.status is RunStatus.FAILED
         assert "super-secret" not in finished.log
         assert "[redacted]" in finished.log
+    finally:
+        await database.close()
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["secret_value", "secret_property", "secret_edge_label", "secret_edge_property"],
+)
+async def test_secret_in_parsed_output_is_rejected_without_touching_graph(
+    paths: Paths,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+) -> None:
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Secret output test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "super-secret")
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+        monkeypatch.setenv("FAKE_MODE", mode)
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.FAILED
+        assert finished.error_code == "secret_exposed"
+        assert "super-secret" not in finished.log
+        assert "super-secret" not in (finished.error_message or "")
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {"seed.example"}
+        assert snapshot.observations == ()
+    finally:
+        await database.close()
+
+
+async def test_transform_output_uses_analyst_entity_normalization(
+    paths: Paths,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Normalization test")
+        source = await GraphService(database, registry).add_entity(
+            investigation.id, "domain", "Example.COM"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+        monkeypatch.setenv("FAKE_MODE", "same_domain")
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.SUCCEEDED
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {"example.com"}
     finally:
         await database.close()
 

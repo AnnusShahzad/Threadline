@@ -225,7 +225,36 @@ class TransformRunner:
             )
         entities = self._parse_entities(document.get("entities", []), request)
         edges = self._parse_edges(document.get("edges", []), entities, request)
-        return TransformResult(entities=entities, edges=edges)
+        result = TransformResult(entities=entities, edges=edges)
+        self._reject_secret_echo(result, request)
+        return result
+
+    def _reject_secret_echo(self, result: TransformResult, request: TransformRunRequest) -> None:
+        """Fail the run when the plugin echoed a configured secret into its output.
+
+        The output never reaches the graph, so a secret cannot be read back through
+        the API or the canvas.
+        """
+        secret_values = tuple(
+            request.settings[setting.key]
+            for setting in request.plugin.settings
+            if setting.secret and setting.key in request.settings
+        )
+        for secret in secret_values:
+            if not secret:
+                continue
+            for entity in result.entities:
+                if secret in entity.value or _contains_secret(entity.properties, secret):
+                    raise TransformExecutionError(
+                        "secret_exposed",
+                        "transform output contains a configured secret value",
+                    )
+            for edge in result.edges:
+                if secret in edge.label or _contains_secret(edge.properties, secret):
+                    raise TransformExecutionError(
+                        "secret_exposed",
+                        "transform output contains a configured secret value",
+                    )
 
     def _parse_entities(
         self,
@@ -420,6 +449,20 @@ def _require_text(value: Any, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise TransformExecutionError("invalid_result", f"{name} must be a non-empty string")
     return value.strip()
+
+
+def _contains_secret(value: Any, secret: str) -> bool:
+    """Report whether parsed JSON data carries the secret at any depth."""
+    if isinstance(value, str):
+        return secret in value
+    if isinstance(value, Mapping):
+        return any(
+            _contains_secret(key, secret) or _contains_secret(item, secret)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_contains_secret(item, secret) for item in value)
+    return False
 
 
 def _reject_constant(value: str) -> None:
