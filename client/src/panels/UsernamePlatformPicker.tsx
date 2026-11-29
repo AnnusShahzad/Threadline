@@ -6,10 +6,11 @@ import {
   type UsernamePlatformId,
   type UsernamePlatformSelection,
 } from "../platforms";
+import "../styles/platforms.css";
 
 export type UsernamePlatformPickerProps = {
   value: UsernamePlatformSelection | null;
-  onChange(value: UsernamePlatformSelection | null): void;
+  onChange(value: UsernamePlatformSelection): void;
 };
 
 type IconStyle = React.CSSProperties & { "--platform-icon": string };
@@ -82,8 +83,7 @@ export function UsernamePlatformPicker({
   const selected = value?.platform ?? null;
 
   return (
-    <fieldset className="platform-picker">
-      <legend className="platform-picker__legend">Platform identity</legend>
+    <div className="platform-picker">
       <label className="field">
         Search platforms
         <input
@@ -94,52 +94,55 @@ export function UsernamePlatformPicker({
           autoComplete="off"
         />
       </label>
-      {known.length === 0 ? (
-        <p className="platform-picker__empty">No platform matches that search.</p>
-      ) : (
-        <ul className="platform-picker__list">
-          {known.map((platform) => (
-            <li key={platform.id}>
-              <label
-                className="platform-picker__option"
-                data-selected={selected === platform.id ? "true" : "false"}
-              >
-                <input
-                  type="radio"
-                  name={groupName}
-                  value={platform.id}
-                  checked={selected === platform.id}
-                  onChange={() => select(platform.id)}
-                />
-                <span
-                  className="platform-picker__icon"
-                  style={iconStyle(platform.iconDataUrl)}
-                  aria-hidden="true"
-                />
-                <span>{platform.label}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
-      )}
-      <label
-        className="platform-picker__option platform-picker__option--custom"
-        data-selected={selected === "custom" ? "true" : "false"}
-      >
-        <input
-          type="radio"
-          name={groupName}
-          value="custom"
-          checked={selected === "custom"}
-          onChange={() => select("custom")}
-        />
-        <span
-          className="platform-picker__icon"
-          style={iconStyle(platformIconDataUrl("custom"))}
-          aria-hidden="true"
-        />
-        <span>Other site</span>
-      </label>
+      <fieldset className="platform-picker__group">
+        <legend className="platform-picker__legend">Platform</legend>
+        {known.length === 0 ? (
+          <p className="platform-picker__empty">No platform matches that search.</p>
+        ) : (
+          <ul className="platform-picker__list">
+            {known.map((platform) => (
+              <li key={platform.id}>
+                <label
+                  className="platform-picker__option"
+                  data-selected={selected === platform.id ? "true" : "false"}
+                >
+                  <input
+                    type="radio"
+                    name={groupName}
+                    value={platform.id}
+                    checked={selected === platform.id}
+                    onChange={() => select(platform.id)}
+                  />
+                  <span
+                    className="platform-picker__icon"
+                    style={iconStyle(platform.iconDataUrl)}
+                    aria-hidden="true"
+                  />
+                  <span>{platform.label}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        )}
+        <label
+          className="platform-picker__option platform-picker__option--custom"
+          data-selected={selected === "custom" ? "true" : "false"}
+        >
+          <input
+            type="radio"
+            name={groupName}
+            value="custom"
+            checked={selected === "custom"}
+            onChange={() => select("custom")}
+          />
+          <span
+            className="platform-picker__icon"
+            style={iconStyle(platformIconDataUrl("custom"))}
+            aria-hidden="true"
+          />
+          <span>Other site</span>
+        </label>
+      </fieldset>
       {selected === "custom" ? (
         <div className="platform-picker__custom">
           <label className="field">
@@ -161,6 +164,6 @@ export function UsernamePlatformPicker({
           ) : null}
         </div>
       ) : null}
-    </fieldset>
+    </div>
   );
 }
