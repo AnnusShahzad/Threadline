@@ -256,6 +256,11 @@ button:active:not(:disabled),
   border-left: 1px solid var(--border-subtle);
 }
 
+/* Collapsed panes keep their content mounted but take no room. */
+.shell__side[hidden] {
+  display: none;
+}
+
 /* Pane resizer */
 
 .pane-resizer {
@@ -383,6 +388,46 @@ button:active:not(:disabled),
   background-color: var(--surface-base);
   background-image: radial-gradient(circle at 1px 1px, var(--graph-grid) 1px, transparent 0);
   background-size: 24px 24px;
+}
+
+.shell__graph {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Floating pane toggles sit on the graph edges and never move the workspace. */
+.pane-toggle {
+  position: absolute;
+  top: var(--space-2);
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-medium);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-panel);
+  cursor: pointer;
+}
+
+.pane-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.pane-toggle--left {
+  left: var(--space-2);
+}
+
+.pane-toggle--right {
+  right: var(--space-2);
 }
 
 /* Link mode bar: accent spine marks the active mode. */

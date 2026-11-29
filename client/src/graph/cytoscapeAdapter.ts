@@ -524,6 +524,11 @@ export class GraphAdapter {
     this.cy?.reset();
   }
 
+  /** Syncs the viewport with a changed canvas size. */
+  resize(): void {
+    this.cy?.resize();
+  }
+
   applyLayout(layout: LayoutName): void {
     const cy = this.cy;
     if (cy === null) {

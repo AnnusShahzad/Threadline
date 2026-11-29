@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+} from "lucide-react";
 import { CollapsiblePaneSection } from "./CollapsiblePaneSection";
 import { LogDrawer } from "./logDrawer";
 import { MenuBar, type MenuDefinition } from "./menuBar";
@@ -7,12 +13,15 @@ import { ShortcutSettingsDialog } from "./ShortcutSettingsDialog";
 import {
   clampPaneWidth,
   readPaneSections,
+  readPaneVisibility,
   readPaneWidths,
   writePaneSections,
+  writePaneVisibility,
   writePaneWidths,
   type PaneSectionId,
   type PaneSectionState,
   type PaneSide,
+  type PaneVisibility,
   type PaneWidth,
 } from "./paneLayout";
 import { StatusBar } from "./statusBar";
@@ -74,6 +83,7 @@ export function AppShell(): React.ReactElement {
   const [collapsedSections, setCollapsedSections] = useState<PaneSectionState>(() =>
     readPaneSections(),
   );
+  const [paneVisibility, setPaneVisibility] = useState<PaneVisibility>(() => readPaneVisibility());
 
   const setPaneWidth = useCallback((side: PaneSide, width: number) => {
     setPaneWidths((current) => {
@@ -82,6 +92,42 @@ export function AppShell(): React.ReactElement {
       return next;
     });
   }, []);
+
+  const setPaneVisible = useCallback((side: PaneSide, visible: boolean) => {
+    setPaneVisibility((current) => {
+      const next = { ...current, [side]: visible };
+      writePaneVisibility(next);
+      return next;
+    });
+  }, []);
+
+  const leftPaneVisible = state.panels.palette && paneVisibility.left;
+  const rightPaneVisible = state.panels.inspector && paneVisibility.right;
+
+  const toggleLeftPane = useCallback(() => {
+    if (leftPaneVisible) {
+      setPaneVisible("left", false);
+      return;
+    }
+    setPaneVisible("left", true);
+    commands.showPanel("palette");
+  }, [commands, leftPaneVisible, setPaneVisible]);
+
+  const toggleRightPane = useCallback(() => {
+    if (rightPaneVisible) {
+      setPaneVisible("right", false);
+      return;
+    }
+    setPaneVisible("right", true);
+    commands.showPanel("inspector");
+  }, [commands, rightPaneVisible, setPaneVisible]);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      adapterRef.current?.resize();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [paneVisibility]);
 
   const togglePaneSection = useCallback((id: PaneSectionId) => {
     setCollapsedSections((current) => {
@@ -687,7 +733,12 @@ export function AppShell(): React.ReactElement {
       <Toolbar actions={toolbarActions} />
       <div className="shell__workspace" style={workspaceStyle}>
         {state.panels.palette ? (
-          <aside className="shell__side shell__side--left" aria-label="Left panels">
+          <aside
+            className="shell__side shell__side--left"
+            id="shell-left-pane"
+            aria-label="Left panels"
+            hidden={!paneVisibility.left}
+          >
             <CollapsiblePaneSection
               id="investigations"
               title="Investigations"
@@ -714,7 +765,7 @@ export function AppShell(): React.ReactElement {
           </aside>
         ) : null}
 
-        {state.panels.palette ? (
+        {state.panels.palette && paneVisibility.left ? (
           <PaneResizer
             side="left"
             width={paneWidths.left}
@@ -743,11 +794,45 @@ export function AppShell(): React.ReactElement {
             </div>
           ) : null}
 
-          <GraphCanvas
-            adapterRef={adapterRef}
-            onContextMenu={openPointerContextMenu}
-            onRequestContextMenu={openContextMenuFor}
-          />
+          <div className="shell__graph">
+            <GraphCanvas
+              adapterRef={adapterRef}
+              onContextMenu={openPointerContextMenu}
+              onRequestContextMenu={openContextMenuFor}
+            />
+
+            <button
+              type="button"
+              className="pane-toggle pane-toggle--left"
+              aria-expanded={leftPaneVisible}
+              aria-controls={state.panels.palette ? "shell-left-pane" : undefined}
+              aria-label={leftPaneVisible ? "Collapse left panel" : "Show left panel"}
+              title={leftPaneVisible ? "Collapse left panel" : "Show left panel"}
+              onClick={toggleLeftPane}
+            >
+              {leftPaneVisible ? (
+                <PanelLeftClose aria-hidden="true" />
+              ) : (
+                <PanelLeftOpen aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="pane-toggle pane-toggle--right"
+              aria-expanded={rightPaneVisible}
+              aria-controls={state.panels.inspector ? "shell-right-pane" : undefined}
+              aria-label={rightPaneVisible ? "Collapse right panel" : "Show right panel"}
+              title={rightPaneVisible ? "Collapse right panel" : "Show right panel"}
+              onClick={toggleRightPane}
+            >
+              {rightPaneVisible ? (
+                <PanelRightClose aria-hidden="true" />
+              ) : (
+                <PanelRightOpen aria-hidden="true" />
+              )}
+            </button>
+          </div>
 
           <div className="graph-controls" role="group" aria-label="Graph view controls">
             <button
@@ -857,7 +942,7 @@ export function AppShell(): React.ReactElement {
           ) : null}
         </main>
 
-        {state.panels.inspector ? (
+        {state.panels.inspector && paneVisibility.right ? (
           <PaneResizer
             side="right"
             width={paneWidths.right}
@@ -866,7 +951,12 @@ export function AppShell(): React.ReactElement {
         ) : null}
 
         {state.panels.inspector ? (
-          <aside className="shell__side shell__side--right" aria-label="Right panels">
+          <aside
+            className="shell__side shell__side--right"
+            id="shell-right-pane"
+            aria-label="Right panels"
+            hidden={!paneVisibility.right}
+          >
             <CollapsiblePaneSection
               id="inspector"
               title="Inspector"

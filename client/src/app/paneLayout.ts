@@ -13,8 +13,12 @@ export type PaneSectionId =
 /** `true` means the section body is hidden. */
 export type PaneSectionState = Record<PaneSectionId, boolean>;
 
+/** `true` means the pane is visible. */
+export type PaneVisibility = Record<PaneSide, boolean>;
+
 export const PANE_WIDTHS_STORAGE_KEY = "threadline.paneWidths.v1";
 export const PANE_SECTIONS_STORAGE_KEY = "threadline.paneSections.v1";
+export const PANE_VISIBILITY_STORAGE_KEY = "threadline.paneVisibility.v1";
 
 type PaneLimits = {
   min: number;
@@ -141,6 +145,46 @@ function isPaneSectionId(value: string): value is PaneSectionId {
   return (PANE_SECTION_IDS as readonly string[]).includes(value);
 }
 
+export function defaultPaneVisibility(): PaneVisibility {
+  return { left: true, right: true };
+}
+
+export function serializePaneVisibility(state: PaneVisibility): string {
+  return JSON.stringify({
+    left: state.left !== false,
+    right: state.right !== false,
+  });
+}
+
+export function parsePaneVisibility(raw: string | null): PaneVisibility {
+  const defaults = defaultPaneVisibility();
+  if (raw === null) {
+    return defaults;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return defaults;
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    return defaults;
+  }
+  const record = parsed as Record<string, unknown>;
+  const left = record.left;
+  const right = record.right;
+  if (
+    (left !== undefined && typeof left !== "boolean") ||
+    (right !== undefined && typeof right !== "boolean")
+  ) {
+    return defaults;
+  }
+  return {
+    left: left ?? defaults.left,
+    right: right ?? defaults.right,
+  };
+}
+
 function browserStorage(): StorageLike | null {
   if (typeof window === "undefined") {
     return null;
@@ -198,6 +242,33 @@ export function writePaneSections(
   }
   try {
     storage.setItem(PANE_SECTIONS_STORAGE_KEY, serializePaneSections(state));
+  } catch {
+    // Quota or blocked storage must not break the workspace.
+  }
+}
+
+export function readPaneVisibility(
+  storage: StorageLike | null = browserStorage(),
+): PaneVisibility {
+  if (storage === null) {
+    return defaultPaneVisibility();
+  }
+  try {
+    return parsePaneVisibility(storage.getItem(PANE_VISIBILITY_STORAGE_KEY));
+  } catch {
+    return defaultPaneVisibility();
+  }
+}
+
+export function writePaneVisibility(
+  state: PaneVisibility,
+  storage: StorageLike | null = browserStorage(),
+): void {
+  if (storage === null) {
+    return;
+  }
+  try {
+    storage.setItem(PANE_VISIBILITY_STORAGE_KEY, serializePaneVisibility(state));
   } catch {
     // Quota or blocked storage must not break the workspace.
   }

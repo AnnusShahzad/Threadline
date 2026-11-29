@@ -5,10 +5,15 @@ import {
   PANE_LIMITS,
   clampPaneWidth,
   defaultPaneSections,
+  defaultPaneVisibility,
   parsePaneSections,
+  parsePaneVisibility,
   parsePaneWidths,
+  readPaneVisibility,
   readPaneWidths,
   serializePaneSections,
+  serializePaneVisibility,
+  writePaneVisibility,
   writePaneWidths,
   type PaneSide,
 } from "../src/app/paneLayout.ts";
@@ -82,4 +87,48 @@ test("collapsed sections serialize as a list of ids", () => {
     runs: true,
   });
   assert.deepEqual(parsePaneSections("{not json"), defaultPaneSections());
+});
+
+test("panes are visible by default", () => {
+  assert.deepEqual(defaultPaneVisibility(), { left: true, right: true });
+});
+
+test("visibility serializes each side independently", () => {
+  assert.equal(serializePaneVisibility({ left: false, right: true }), '{"left":false,"right":true}');
+  assert.equal(serializePaneVisibility({ left: true, right: false }), '{"left":true,"right":false}');
+  assert.deepEqual(parsePaneVisibility('{"left":false,"right":true}'), {
+    left: false,
+    right: true,
+  });
+  assert.deepEqual(parsePaneVisibility('{"left":true,"right":false}'), {
+    left: true,
+    right: false,
+  });
+});
+
+test("malformed visibility falls back to both panes visible", () => {
+  assert.deepEqual(parsePaneVisibility("{not json"), defaultPaneVisibility());
+  assert.deepEqual(parsePaneVisibility("null"), defaultPaneVisibility());
+  assert.deepEqual(parsePaneVisibility('"left"'), defaultPaneVisibility());
+  assert.deepEqual(
+    readPaneVisibility(fakeStorage({ "threadline.paneVisibility.v1": "{not json" })),
+    defaultPaneVisibility(),
+  );
+});
+
+test("an invalid visibility side falls back to both panes visible", () => {
+  assert.deepEqual(parsePaneVisibility(JSON.stringify({ middle: false })), defaultPaneVisibility());
+  assert.deepEqual(
+    parsePaneVisibility(JSON.stringify({ left: false, right: "yes" })),
+    defaultPaneVisibility(),
+  );
+});
+
+test("visibility round trips through storage", () => {
+  const storage = fakeStorage();
+
+  writePaneVisibility({ left: false, right: true }, storage);
+
+  assert.equal(storage.items.get("threadline.paneVisibility.v1"), '{"left":false,"right":true}');
+  assert.deepEqual(readPaneVisibility(storage), { left: false, right: true });
 });
