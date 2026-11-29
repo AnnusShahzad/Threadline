@@ -25,7 +25,7 @@ function groupObservations(observations: Observation[], runs: TransformRun[]): O
   return [...byRun.entries()].map(([runId, items]) => ({
     run: runs.find((run) => run.id === runId),
     runId,
-    properties: Object.entries(items[0]?.properties ?? {}),
+    properties: items.flatMap((item) => Object.entries(item.properties)),
   }));
 }
 
@@ -43,7 +43,7 @@ export const Inspector = memo(function Inspector({
         <header className="panel__header">
           <h2 className="panel__title">Inspector</h2>
         </header>
-        <p className="panel__empty">Select an entity to inspect it.</p>
+        <p className="panel__empty">Select a node to inspect properties and source evidence.</p>
       </section>
     );
   }
@@ -96,8 +96,8 @@ export const Inspector = memo(function Inspector({
                 </span>
               </header>
               <dl className="inspector__properties">
-                {group.properties.map(([key, value]) => (
-                  <div key={key}>
+                {group.properties.map(([key, value], index) => (
+                  <div key={`${key}-${index}`}>
                     <dt>{key}</dt>
                     <dd>{typeof value === "string" ? value : JSON.stringify(value)}</dd>
                   </div>

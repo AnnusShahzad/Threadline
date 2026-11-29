@@ -1,3 +1,7 @@
+/* Hallmark · checked: 2026-11-29 · genre: modern-minimal (inferred)
+ * built: the project · redesign: polish · v2.0.0 */
+/* Hallmark · answered F7 · palette rows, results, and dialog actions share one compact radius for dense scanning */
+
 /* Side panels, dialogs, forms, and lists. */
 
 .panel {
@@ -6,6 +10,7 @@
   min-height: 0;
   background: var(--surface-panel);
   border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
 }
 
 .panel__header {
@@ -14,14 +19,13 @@
   padding: var(--space-2) var(--space-3);
   background: var(--surface-raised);
   border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
 }
 
 .panel__title {
   margin: 0;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--text-secondary);
 }
 
@@ -49,19 +53,23 @@
 
 .field input,
 .field select {
+  min-height: 32px;
   padding: var(--space-1) var(--space-2);
-  background: var(--surface-sunken);
-  border: 1px solid var(--border-default);
+  background: var(--surface-control);
+  border: 1px solid var(--border-input);
   border-radius: var(--radius-small);
   color: var(--text-primary);
 }
 
-.field input:focus,
-.field select:focus {
-  border-color: var(--accent);
+.field input:focus-visible,
+.field select:focus-visible {
+  border-color: var(--border-input);
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 
 .button {
+  min-height: 32px;
   padding: var(--space-1) var(--space-3);
   background: var(--surface-raised);
   border: 1px solid var(--border-strong);
@@ -76,12 +84,12 @@
 
 .button:disabled {
   color: var(--text-muted);
-  cursor: default;
+  cursor: not-allowed;
 }
 
 .button--danger {
   align-self: flex-start;
-  border-color: rgba(248, 113, 113, 0.5);
+  border-color: var(--border-danger);
   color: var(--danger);
 }
 
@@ -95,10 +103,8 @@
 
 .palette__category {
   margin: 0;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 
@@ -111,6 +117,7 @@
 .palette__type {
   display: block;
   width: 100%;
+  min-height: 32px;
   padding: var(--space-1) var(--space-2);
   background: transparent;
   border: 0;
@@ -158,11 +165,13 @@
 
 .picker__item[data-active="true"] {
   background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .picker__title {
   flex: 1;
   min-width: 0;
+  min-height: 32px;
   padding: var(--space-1) var(--space-2);
   background: transparent;
   border: 0;
@@ -174,6 +183,7 @@
 }
 
 .picker__action {
+  min-height: 32px;
   padding: 0 var(--space-2);
   background: transparent;
   border: 1px solid var(--border-default);
@@ -181,6 +191,14 @@
   font-size: 11px;
   color: var(--text-secondary);
   cursor: pointer;
+}
+
+.picker__action--icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  padding: 0;
 }
 
 .picker__action:hover {
@@ -219,10 +237,8 @@
 
 .inspector__section {
   margin: 0;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 
@@ -302,12 +318,12 @@
 
 .transform-menu__item:disabled {
   color: var(--text-muted);
-  cursor: default;
+  cursor: not-allowed;
 }
 
 .transform-menu__meta,
 .transform-menu__warning {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 
@@ -316,6 +332,7 @@
 }
 
 .transform-menu__settings {
+  min-height: 32px;
   padding: 0 var(--space-2);
   background: transparent;
   border: 1px solid var(--border-default);
@@ -344,14 +361,15 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-small);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .run-status__item[data-status="failed"] {
-  border-color: rgba(248, 113, 113, 0.45);
+  border-color: var(--border-danger);
 }
 
 .run-status__item[data-status="succeeded"] {
-  border-color: rgba(74, 222, 128, 0.35);
+  border-color: var(--border-success);
 }
 
 .run-status__state {
@@ -382,6 +400,7 @@
   display: flex;
   gap: var(--space-2);
   width: 100%;
+  min-height: 32px;
   padding: var(--space-1) var(--space-2);
   background: transparent;
   border: 0;
@@ -418,7 +437,7 @@
   z-index: 60;
   display: grid;
   place-items: center;
-  background: rgba(3, 7, 15, 0.72);
+  background: var(--backdrop);
 }
 
 .dialog {
@@ -446,8 +465,8 @@
 
 .dialog__close {
   margin-left: auto;
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
   background: transparent;
   border: 0;
   border-radius: var(--radius-small);
@@ -479,7 +498,7 @@
   margin: 0;
   padding: var(--space-2) var(--space-3);
   background: var(--danger-soft);
-  border-bottom: 1px solid rgba(248, 113, 113, 0.4);
+  border-bottom: 1px solid var(--border-danger-strong);
   color: var(--danger);
 }
 
@@ -521,7 +540,7 @@
 
 .settings__state,
 .settings__required {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 

@@ -1,3 +1,5 @@
+/* Hallmark · checked: 2026-11-29 · genre: modern-minimal (inferred) · built: the project · redesign: polish · v2.0.0 */
+
 /* Design tokens for the Threadline desktop shell. */
 
 :root {
@@ -9,10 +11,16 @@
   --surface-raised: #111b2e;
   --surface-hover: #16243b;
   --surface-active: #1c2d49;
+  --surface-control: #070d18;
 
   --border-subtle: #1b2942;
   --border-default: #253449;
   --border-strong: #334766;
+  --border-input: oklch(0.62 0.055 255);
+  --border-faint: rgba(27, 41, 66, 0.5);
+  --border-danger: rgba(248, 113, 113, 0.5);
+  --border-danger-strong: rgba(248, 113, 113, 0.4);
+  --border-success: rgba(74, 222, 128, 0.35);
 
   --text-primary: #e2e8f0;
   --text-secondary: #a9b6ca;
@@ -26,6 +34,8 @@
   --danger-soft: rgba(248, 113, 113, 0.14);
   --warning: #fbbf24;
   --success: #4ade80;
+  --backdrop: rgba(3, 7, 15, 0.72);
+  --graph-grid: rgba(56, 189, 248, 0.08);
 
   --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
@@ -40,13 +50,16 @@
   --radius-medium: 5px;
   --radius-large: 8px;
 
-  --size-menubar: 30px;
-  --size-toolbar: 38px;
-  --size-statusbar: 26px;
+  --size-menubar: 34px;
+  --size-toolbar: 40px;
+  --size-statusbar: 32px;
   --size-panel-left: 264px;
   --size-panel-right: 320px;
   --size-log-drawer: 168px;
 
-  --focus-ring: 0 0 0 2px var(--surface-base), 0 0 0 4px var(--accent);
-  --shadow-panel: 0 8px 24px rgba(2, 6, 16, 0.55);
+  --focus: #7dd3fc;
+  --shadow-panel: 0 8px 16px rgba(2, 6, 16, 0.55);
+
+  --duration-micro: 120ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }

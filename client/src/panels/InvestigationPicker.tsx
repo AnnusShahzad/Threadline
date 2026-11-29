@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import { Pencil, Trash2 } from "lucide-react";
 import type { Investigation } from "../api/types";
 
 export type InvestigationPickerProps = {
@@ -98,23 +99,28 @@ export const InvestigationPicker = memo(function InvestigationPicker({
                     <button
                       type="button"
                       className="picker__title"
+                      title={investigation.title}
                       onClick={() => onOpen(investigation.id)}
                     >
                       {investigation.title}
                     </button>
                     <button
                       type="button"
-                      className="picker__action"
+                      className="picker__action picker__action--icon"
+                      aria-label={`Rename ${investigation.title}`}
+                      title="Rename investigation"
                       onClick={() => {
                         setRenamingId(investigation.id);
                         setRenameTitle(investigation.title);
                       }}
                     >
-                      Rename
+                      <Pencil size={14} aria-hidden="true" />
                     </button>
                     <button
                       type="button"
-                      className="picker__action picker__action--danger"
+                      className="picker__action picker__action--icon picker__action--danger"
+                      aria-label={`Delete ${investigation.title}`}
+                      title="Delete investigation"
                       onClick={() => {
                         const confirmed = window.confirm(
                           `Delete investigation "${investigation.title}" and its whole graph?`,
@@ -124,7 +130,7 @@ export const InvestigationPicker = memo(function InvestigationPicker({
                         }
                       }}
                     >
-                      Delete
+                      <Trash2 size={14} aria-hidden="true" />
                     </button>
                   </>
                 )}

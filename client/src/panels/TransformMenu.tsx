@@ -53,11 +53,11 @@ export const TransformMenu = memo(function TransformMenu({
   const transforms = applicableTransforms(plugins, entityTypeId);
 
   if (entityTypeId === undefined) {
-    return <p className="panel__empty">Select an entity to see the transforms it accepts.</p>;
+    return <p className="panel__empty">Select a node to see transforms that accept it.</p>;
   }
 
   if (transforms.length === 0) {
-    return <p className="panel__empty">No transform accepts {entityTypeId}.</p>;
+    return <p className="panel__empty">No transforms accept this entity type.</p>;
   }
 
   return (
@@ -84,8 +84,9 @@ export const TransformMenu = memo(function TransformMenu({
               }}
             >
               <span className="transform-menu__label">{transform.label}</span>
+              <span className="transform-menu__meta">Source: {transform.source_id}</span>
               <span className="transform-menu__meta">
-                {transform.source_id} · {transform.output_type_ids.join(", ") || "no output"}
+                Output: {transform.output_type_ids.join(", ") || "no output"}
               </span>
               {reason === null ? null : <span className="transform-menu__warning">{reason}</span>}
             </button>

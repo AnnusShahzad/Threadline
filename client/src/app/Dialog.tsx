@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { X } from "lucide-react";
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -83,7 +84,7 @@ export function Dialog({ title, onClose, children, footer, banner }: DialogProps
             onClick={onClose}
             aria-label={`Close ${title.toLowerCase()}`}
           >
-            ×
+            <X size={16} aria-hidden="true" />
           </button>
         </header>
         {banner}

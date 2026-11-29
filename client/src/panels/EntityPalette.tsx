@@ -6,6 +6,12 @@ export type EntityPaletteProps = {
   onAdd(typeId: string, value: string): void;
 };
 
+function categoryLabel(category: string): string {
+  const trimmed = category.trim();
+  const normalized = trimmed.toLowerCase();
+  return normalized === "" ? "Other" : normalized.charAt(0).toUpperCase() + normalized.slice(1);
+}
+
 /** Searchable entity palette grouped by category. */
 export const EntityPalette = memo(function EntityPalette({
   entityTypes,
@@ -63,7 +69,7 @@ export const EntityPalette = memo(function EntityPalette({
         ) : (
           groups.map(([category, types]) => (
             <div className="palette__group" key={category}>
-              <h3 className="palette__category">{category}</h3>
+              <h3 className="palette__category">{categoryLabel(category)}</h3>
               <ul className="palette__list">
                 {types.map((type) => (
                   <li key={type.type_id}>

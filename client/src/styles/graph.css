@@ -1,22 +1,38 @@
+/* Hallmark · checked: 2026-11-29 · genre: modern-minimal (inferred) · built: the project · redesign: polish · v2.0.0 */
+
 /* Graph canvas surface and node chrome. */
 
 .graph-canvas {
   position: relative;
+  isolation: isolate;
   flex: 1 1 auto;
   min-height: 0;
+  overflow: hidden;
 }
 
 .graph-canvas__surface {
   position: absolute;
+  z-index: 0;
   inset: 0;
 }
 
 .graph-canvas__empty {
   position: absolute;
+  z-index: 2;
   top: 50%;
   left: 50%;
+  width: min(32rem, calc(100% - 2 * var(--space-4)));
   margin: 0;
   transform: translate(-50%, -50%);
-  color: var(--text-muted);
+  color: var(--text-secondary);
+  text-align: center;
+  text-wrap: pretty;
   pointer-events: none;
+}
+
+.graph-canvas__empty-detail {
+  display: block;
+  margin-top: var(--space-2);
+  color: var(--text-muted);
+  font-size: 12px;
 }

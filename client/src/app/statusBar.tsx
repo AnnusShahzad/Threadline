@@ -26,9 +26,12 @@ export function StatusBar({ state, onToggleLogs }: StatusBarProps): React.ReactE
   const pluginState = state.plugins.length === 0 ? "no plugins" : `${state.plugins.length} plugins`;
 
   return (
-    <footer className="status-bar" role="status" aria-label="Application status">
+    <footer className="status-bar" aria-label="Application status">
       <span className="status-bar__zone" data-state={state.health.backend}>
-        {healthLabel(state)} · db {state.health.database}
+        {healthLabel(state)}
+      </span>
+      <span className="status-bar__zone" data-state={state.health.database}>
+        db {state.health.database}
       </span>
       <span className="status-bar__zone">
         {state.activeInvestigationId === null
@@ -38,12 +41,17 @@ export function StatusBar({ state, onToggleLogs }: StatusBarProps): React.ReactE
       <span className="status-bar__zone">
         {selectedEntity === undefined ? "No selection" : `${selectedEntity.type} ${selectedEntity.value}`}
       </span>
-      <span className="status-bar__zone">
-        {state.graph.entities.length} nodes · {state.graph.edges.length} edges
-      </span>
+      <span className="status-bar__zone">{state.graph.entities.length} nodes</span>
+      <span className="status-bar__zone">{state.graph.edges.length} edges</span>
       <span className="status-bar__zone">{pluginState}</span>
       <span className="status-bar__zone">{activeRuns.length} active runs</span>
-      <span className="status-bar__zone" data-severity={lastLog?.severity ?? "info"}>
+      <span
+        className="status-bar__zone"
+        data-severity={lastLog?.severity ?? "info"}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
         {lastLog === undefined ? "No events" : lastLog.message}
       </span>
       <button

@@ -439,23 +439,50 @@ export function AppShell(): React.ReactElement {
     () => [
       {
         id: "addEntity",
+        group: "edit",
         label: "Add entity",
         icon: TOOLBAR_ICONS.addEntity,
         onSelect: () => commands.showPanel("palette"),
       },
-      { id: "addLink", label: "Add link", icon: TOOLBAR_ICONS.addLink, onSelect: startLink },
+      {
+        id: "addLink",
+        group: "edit",
+        label: "Add link",
+        icon: TOOLBAR_ICONS.addLink,
+        onSelect: startLink,
+      },
       {
         id: "delete",
+        group: "edit",
         label: "Delete selection",
         icon: TOOLBAR_ICONS.delete,
         disabled: state.selection.entityIds.length === 0 && state.selection.edgeIds.length === 0,
         onSelect: deleteSelection,
       },
-      { id: "zoomIn", label: "Zoom in", icon: TOOLBAR_ICONS.zoomIn, onSelect: () => graphCommand("zoomIn") },
-      { id: "zoomOut", label: "Zoom out", icon: TOOLBAR_ICONS.zoomOut, onSelect: () => graphCommand("zoomOut") },
-      { id: "fit", label: "Fit graph", icon: TOOLBAR_ICONS.fit, onSelect: () => graphCommand("fit") },
+      {
+        id: "zoomIn",
+        group: "view",
+        label: "Zoom in",
+        icon: TOOLBAR_ICONS.zoomIn,
+        onSelect: () => graphCommand("zoomIn"),
+      },
+      {
+        id: "zoomOut",
+        group: "view",
+        label: "Zoom out",
+        icon: TOOLBAR_ICONS.zoomOut,
+        onSelect: () => graphCommand("zoomOut"),
+      },
+      {
+        id: "fit",
+        group: "view",
+        label: "Fit graph",
+        icon: TOOLBAR_ICONS.fit,
+        onSelect: () => graphCommand("fit"),
+      },
       {
         id: "layout",
+        group: "view",
         label: `Layout: ${state.layout}`,
         icon: TOOLBAR_ICONS.layout,
         onSelect: () => {
@@ -466,6 +493,7 @@ export function AppShell(): React.ReactElement {
       },
       {
         id: "filter",
+        group: "view",
         label: "Clear filter",
         icon: TOOLBAR_ICONS.filter,
         disabled: state.filter.typeId === null && state.filter.text === "",
@@ -473,15 +501,23 @@ export function AppShell(): React.ReactElement {
       },
       {
         id: "logs",
+        group: "workspace",
         label: state.panels.logs ? "Hide logs" : "Show logs",
         icon: TOOLBAR_ICONS.logs,
         onSelect: () => commands.togglePanel("logs"),
       },
-      { id: "settings", label: "Settings", icon: TOOLBAR_ICONS.settings, onSelect: () => setSettingsOpen(true) },
+      {
+        id: "settings",
+        group: "workspace",
+        label: "Settings",
+        icon: TOOLBAR_ICONS.settings,
+        onSelect: () => setSettingsOpen(true),
+      },
     ],
     [commands, deleteSelection, graphCommand, startLink, state.filter, state.layout, state.panels.logs, state.selection],
   );
 
+  const filterActive = state.filter.typeId !== null || state.filter.text.trim() !== "";
   const visibleEntities = useMemo(() => {
     const text = state.filter.text.trim().toLowerCase();
     return state.graph.entities.filter((entity) => {
@@ -593,9 +629,9 @@ export function AppShell(): React.ReactElement {
               }}
             >
               {contextTransforms.length === 0 ? (
-                <button type="button" role="menuitem" className="context-menu__item" disabled>
-                  No transform for this type.
-                </button>
+                <p className="context-menu__empty" role="none">
+                  No transforms available.
+                </p>
               ) : (
                 contextTransforms.map(({ plugin, transform, missingSettings }) => (
                   <button
@@ -726,7 +762,11 @@ export function AppShell(): React.ReactElement {
                   ))}
                 </ol>
                 {visibleEntities.length === 0 ? (
-                  <p className="panel__empty">No entity matches the filter.</p>
+                  <p className="panel__empty">
+                    {filterActive
+                      ? "No entities match the current filters."
+                      : "No entities yet. Add one from the palette."}
+                  </p>
                 ) : null}
               </div>
             </section>

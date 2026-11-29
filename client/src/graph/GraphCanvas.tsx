@@ -143,7 +143,12 @@ export function GraphCanvas({
         }}
       />
       {state.graph.entities.length === 0 ? (
-        <p className="graph-canvas__empty">No entities in this investigation yet.</p>
+        <p className="graph-canvas__empty">
+          <span>Add an entity from the palette to begin mapping relationships.</span>
+          <span className="graph-canvas__empty-detail">
+            After adding a node, press F10 to open entity actions.
+          </span>
+        </p>
       ) : null}
     </div>
   );

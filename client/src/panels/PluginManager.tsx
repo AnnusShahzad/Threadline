@@ -51,7 +51,7 @@ export function PluginManager({
               </p>
             )}
             {plugin.transforms.length === 0 ? (
-              <p className="panel__empty">No transform.</p>
+              <p className="panel__empty">No transforms declared.</p>
             ) : (
               <ul className="run-status">
                 {plugin.transforms.map((transform) => (

@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import {
   CirclePlus,
   Filter,
@@ -15,6 +16,7 @@ export type ToolbarAction = {
   id: string;
   label: string;
   icon: React.ReactElement;
+  group?: string;
   disabled?: boolean;
   onSelect(): void;
 };
@@ -26,19 +28,28 @@ export type ToolbarProps = {
 export function Toolbar({ actions }: ToolbarProps): React.ReactElement {
   return (
     <div className="toolbar" role="toolbar" aria-label="Graph tools">
-      {actions.map((action) => (
-        <button
-          type="button"
-          key={action.id}
-          className="toolbar__button"
-          title={action.label}
-          aria-label={action.label}
-          disabled={action.disabled === true}
-          onClick={action.onSelect}
-        >
-          {action.icon}
-        </button>
-      ))}
+      {actions.map((action, index) => {
+        const previous = actions[index - 1];
+        const separated =
+          previous !== undefined &&
+          previous.group !== undefined &&
+          previous.group !== action.group;
+        return (
+          <Fragment key={action.id}>
+            {separated ? <span className="toolbar__separator" aria-hidden="true" /> : null}
+            <button
+              type="button"
+              className="toolbar__button"
+              title={action.label}
+              aria-label={action.label}
+              disabled={action.disabled === true}
+              onClick={action.onSelect}
+            >
+              {action.icon}
+            </button>
+          </Fragment>
+        );
+      })}
     </div>
   );
 }

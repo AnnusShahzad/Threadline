@@ -1,3 +1,7 @@
+/* Hallmark · checked: 2026-11-29 · genre: modern-minimal (inferred)
+ * built: the project · redesign: polish · v2.0.0 */
+/* Hallmark · answered F7 · menu and context triggers share one compact radius while surface depth separates roles */
+
 /* Desktop shell: menu bar, toolbar, workspace, status bar, and logs drawer. */
 
 * {
@@ -10,6 +14,11 @@ body,
   height: 100%;
 }
 
+html,
+body {
+  overflow-x: clip;
+}
+
 body {
   margin: 0;
   background: var(--surface-base);
@@ -17,6 +26,18 @@ body {
   font-family: var(--font-ui);
   font-size: 13px;
   line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  caret-color: var(--accent);
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+* {
+  scrollbar-color: var(--border-strong) var(--surface-panel);
 }
 
 button,
@@ -26,9 +47,22 @@ select {
   color: inherit;
 }
 
+button,
+input,
+select {
+  transition-property: background-color, border-color, color, opacity, transform;
+  transition-duration: var(--duration-micro);
+  transition-timing-function: var(--ease-out);
+}
+
 :focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+button:active:not(:disabled),
+[role="menuitem"]:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .shell {
@@ -55,6 +89,7 @@ select {
 }
 
 .menu-bar__trigger {
+  min-height: 32px;
   padding: 0 var(--space-3);
   background: transparent;
   border: 0;
@@ -101,7 +136,7 @@ select {
 
 .menu-bar__item:disabled {
   color: var(--text-muted);
-  cursor: default;
+  cursor: not-allowed;
 }
 
 .menu-bar__check {
@@ -126,11 +161,18 @@ select {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.toolbar__separator {
+  width: 1px;
+  height: 20px;
+  margin: 0 var(--space-1);
+  background: var(--border-default);
+}
+
 .toolbar__button {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-small);
@@ -146,14 +188,14 @@ select {
 
 .toolbar__button:disabled {
   color: var(--text-muted);
-  cursor: default;
+  cursor: not-allowed;
 }
 
 /* Workspace */
 
 .shell__workspace {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   min-height: 0;
   overflow: hidden;
 }
@@ -177,14 +219,21 @@ select {
   border-left: 1px solid var(--border-subtle);
 }
 
+.shell__side--right .panel + .panel {
+  border-top: 1px solid var(--border-strong);
+}
+
 .shell__main {
   position: relative;
+  z-index: 0;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   background-color: var(--surface-base);
-  background-image: radial-gradient(circle at 1px 1px, rgba(56, 189, 248, 0.08) 1px, transparent 0);
+  background-image: radial-gradient(circle at 1px 1px, var(--graph-grid) 1px, transparent 0);
   background-size: 24px 24px;
 }
 
@@ -218,6 +267,7 @@ select {
 }
 
 .context-menu__item {
+  min-height: 32px;
   padding: var(--space-1) var(--space-2);
   background: transparent;
   border: 0;
@@ -232,7 +282,7 @@ select {
 
 .context-menu__item:disabled {
   color: var(--text-muted);
-  cursor: default;
+  cursor: not-allowed;
 }
 
 .context-menu__empty {
@@ -249,6 +299,7 @@ select {
   background: var(--surface-panel);
   border-top: 1px solid var(--border-subtle);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .status-bar__zone {
@@ -287,6 +338,9 @@ select {
 }
 
 .status-bar__button {
+  align-self: stretch;
+  min-height: var(--size-statusbar);
+  height: var(--size-statusbar);
   margin-left: auto;
   background: transparent;
   border: 0;
@@ -324,8 +378,7 @@ select {
 .log-drawer__title {
   margin: 0;
   font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-weight: 600;
   color: var(--text-secondary);
 }
 
@@ -338,6 +391,7 @@ select {
 }
 
 .log-drawer__clear {
+  min-height: 30px;
   margin-left: auto;
   padding: 0 var(--space-2);
   background: transparent;
@@ -359,7 +413,7 @@ select {
   display: flex;
   gap: var(--space-3);
   padding: 1px var(--space-3);
-  border-bottom: 1px solid rgba(27, 41, 66, 0.5);
+  border-bottom: 1px solid var(--border-faint);
 }
 
 .log-drawer__entry[data-severity="error"] .log-drawer__message {
@@ -392,4 +446,15 @@ select {
 .log-drawer__empty {
   padding: var(--space-2) var(--space-3);
   color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
