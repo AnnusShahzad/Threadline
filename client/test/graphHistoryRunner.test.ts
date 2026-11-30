@@ -211,6 +211,45 @@ test("edge create and delete invert through the api", async () => {
   ]);
 });
 
+test("a stale run stops before the next graph write", async () => {
+  let stale = false;
+  let edgeCalls = 0;
+  const { api } = fakeApi({
+    async addEdge(investigationId, body) {
+      edgeCalls += 1;
+      // The investigation changed while this edge was being restored.
+      stale = true;
+      return {
+        id: `new-edge-${edgeCalls}`,
+        investigation_id: investigationId,
+        source_id: body.source_id,
+        target_id: body.target_id,
+        label: body.label,
+        properties: body.properties ?? {},
+        transform: null,
+        created_at: "2026-01-01T00:00:00Z",
+      };
+    },
+  });
+  const runner = new GraphHistoryRunner(api);
+  const entry: GraphHistoryEntry = {
+    kind: "entityDeleted",
+    entityId: "ent-1",
+    entity: entityDraft,
+    edges: [
+      { source_id: "ent-1", target_id: "ent-2", label: "linked", properties: {} },
+      { source_id: "ent-1", target_id: "ent-3", label: "linked again", properties: {} },
+    ],
+  };
+
+  const updated = await runner.apply(entry, "undo", "inv-1", () => stale);
+
+  assert.equal(edgeCalls, 1);
+  assert.equal(updated.kind, "entityDeleted");
+  // The entry stays unrestored, so the caller cannot report a completed undo.
+  assert.equal(updated.restoredEntityId, undefined);
+});
+
 test("a reset during a restore keeps the remapped entity id for later edges", async () => {
   const secondEdge: Edge = {
     id: "edge-old-2",

@@ -245,14 +245,14 @@ button:active:not(:disabled),
 .shell__side--left {
   grid-column: 1;
   grid-row: 1;
-  width: var(--panel-left-width, 264px);
+  width: var(--panel-left-width, var(--size-panel-left));
   border-right: 1px solid var(--border-subtle);
 }
 
 .shell__side--right {
   grid-column: 5;
   grid-row: 1;
-  width: var(--panel-right-width, 320px);
+  width: var(--panel-right-width, var(--size-panel-right));
   border-left: 1px solid var(--border-subtle);
 }
 

@@ -11,6 +11,8 @@ import {
   parsePaneWidths,
   readPaneVisibility,
   readPaneWidths,
+  responsivePaneWidths,
+  revealPaneSection,
   serializePaneSections,
   serializePaneVisibility,
   setPaneVisibility,
@@ -77,6 +79,46 @@ test("written widths are clamped and stored under the pane width key", () => {
 
   assert.equal(storage.items.get("threadline.paneWidths.v1"), '{"left":420,"right":280}');
   assert.deepEqual(readPaneWidths(storage), { left: 420, right: 280 });
+});
+
+test("the responsive fallback reaches the parser", () => {
+  const responsive = { left: 240, right: 296 };
+
+  assert.deepEqual(parsePaneWidths(null, responsive), responsive);
+  assert.deepEqual(parsePaneWidths("{not json", responsive), responsive);
+  assert.deepEqual(parsePaneWidths(JSON.stringify({ left: 900 }), responsive), responsive);
+});
+
+test("a valid stored width wins over the responsive fallback", () => {
+  const storage = fakeStorage({ "threadline.paneWidths.v1": JSON.stringify({ left: 300 }) });
+
+  assert.deepEqual(readPaneWidths(storage, { left: 240, right: 296 }), {
+    left: 300,
+    right: 296,
+  });
+});
+
+test("an invalid stored width falls back to the responsive width", () => {
+  const storage = fakeStorage({ "threadline.paneWidths.v1": JSON.stringify({ left: 900 }) });
+
+  assert.deepEqual(readPaneWidths(storage, { left: 240, right: 296 }), {
+    left: 240,
+    right: 296,
+  });
+});
+
+test("without a document the responsive width falls back to the limits defaults", () => {
+  assert.deepEqual(responsivePaneWidths(), {
+    left: PANE_LIMITS.left.default,
+    right: PANE_LIMITS.right.default,
+  });
+});
+
+test("revealing a section opens its body", () => {
+  const state = { ...defaultPaneSections(), entities: true, results: true };
+
+  assert.deepEqual(revealPaneSection(state, "entities"), { ...state, entities: false });
+  assert.deepEqual(revealPaneSection(state, "results"), { ...state, results: false });
 });
 
 test("collapsed sections serialize as a list of ids", () => {

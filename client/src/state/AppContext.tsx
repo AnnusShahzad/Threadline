@@ -424,7 +424,12 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       historyRunningRef.current = true;
       dispatch({ kind: "history/begin" });
       try {
-        const updated = await historyRunner.apply(entry, direction, investigationId);
+        const updated = await historyRunner.apply(
+          entry,
+          direction,
+          investigationId,
+          () => historyEpochRef.current !== epoch,
+        );
         if (historyEpochRef.current === epoch) {
           if (direction === "undo") {
             dispatch({ kind: "history/undo-complete", entry: updated });
@@ -434,8 +439,12 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
           succeeded = true;
         }
       } catch (error) {
-        failed = true;
-        log({ severity: "error", message: historyFailureMessage(direction, error) });
+        // A stale run failed because the graph changed under it, not because
+        // the undo was wrong, so the analyst gets no undo failure message.
+        if (historyEpochRef.current === epoch) {
+          failed = true;
+          log({ severity: "error", message: historyFailureMessage(direction, error) });
+        }
       } finally {
         historyRunningRef.current = false;
         dispatch({ kind: "history/end" });

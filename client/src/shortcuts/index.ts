@@ -3,27 +3,14 @@ export {
   ariaKeyShortcuts,
   ariaKeyShortcutsFromLabel,
   bindingFromEvent,
-  codeToToken,
-  combinationKey,
-  detectPlatform,
-  displayKey,
   findConflict,
   formatBinding,
   isEditableTarget,
   isModifierKey,
-  matchBinding,
   matchCommand,
   normalizeKey,
 } from "./keys";
-export type { ShortcutCombination } from "./keys";
-export {
-  SHORTCUT_STORAGE_KEY,
-  SHORTCUT_STORAGE_VERSION,
-  getLocalStorage,
-  loadShortcuts,
-  saveShortcuts,
-} from "./storage";
-export type { ShortcutStorage } from "./storage";
+export { SHORTCUT_STORAGE_KEY, loadShortcuts, saveShortcuts } from "./storage";
 export { useShortcutBindings, useShortcuts } from "./useShortcuts";
-export type { ShortcutBindingsState, ShortcutHandlers } from "./useShortcuts";
-export type { ShortcutBinding, ShortcutCommand, ShortcutKeyEvent, ShortcutMap, ShortcutPlatform } from "./types";
+export type { ShortcutHandlers } from "./useShortcuts";
+export type { ShortcutCommand, ShortcutKeyEvent, ShortcutMap } from "./types";

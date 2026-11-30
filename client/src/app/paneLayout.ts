@@ -1,6 +1,11 @@
+import { readPaneWidthTokens } from "./paneWidthTokens.ts";
+
 export type PaneSide = "left" | "right";
 
 export type PaneWidth = Record<PaneSide, number>;
+
+/** Widths the analyst set; a missing side follows the responsive token. */
+export type PaneWidthOverrides = Partial<Record<PaneSide, number>>;
 
 export type PaneSectionId =
   | "investigations"
@@ -54,6 +59,15 @@ export function defaultPaneWidths(): PaneWidth {
   return { ...DEFAULT_PANE_WIDTHS };
 }
 
+/** Panel widths the stylesheet tokens define for this viewport. */
+export function responsivePaneWidths(): PaneWidth {
+  const tokens = readPaneWidthTokens();
+  return {
+    left: tokens.left ?? PANE_LIMITS.left.default,
+    right: tokens.right ?? PANE_LIMITS.right.default,
+  };
+}
+
 export function clampPaneWidth(side: PaneSide, width: number): number {
   const limits = (PANE_LIMITS as Record<string, PaneLimits | undefined>)[side];
   if (limits === undefined) {
@@ -65,41 +79,59 @@ export function clampPaneWidth(side: PaneSide, width: number): number {
   return Math.min(limits.max, Math.max(limits.min, Math.round(width)));
 }
 
-export function serializePaneWidths(widths: PaneWidth): string {
-  return JSON.stringify({
-    left: clampPaneWidth("left", widths.left),
-    right: clampPaneWidth("right", widths.right),
-  });
+export function serializePaneWidths(widths: PaneWidthOverrides): string {
+  const record: Record<string, number> = {};
+  for (const side of ["left", "right"] as const) {
+    const width = widths[side];
+    if (width !== undefined) {
+      record[side] = clampPaneWidth(side, width);
+    }
+  }
+  return JSON.stringify(record);
 }
 
-export function parsePaneWidths(raw: string | null): PaneWidth {
-  const defaults = defaultPaneWidths();
+export function parsePaneWidthOverrides(raw: string | null): PaneWidthOverrides {
+  const overrides: PaneWidthOverrides = {};
   if (raw === null) {
-    return defaults;
+    return overrides;
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return defaults;
+    return overrides;
   }
   if (typeof parsed !== "object" || parsed === null) {
-    return defaults;
+    return overrides;
   }
   const record = parsed as Record<string, unknown>;
+  for (const side of ["left", "right"] as const) {
+    const width = parseStoredWidth(record[side], side);
+    if (width !== null) {
+      overrides[side] = width;
+    }
+  }
+  return overrides;
+}
+
+export function parsePaneWidths(
+  raw: string | null,
+  fallback: PaneWidth = defaultPaneWidths(),
+): PaneWidth {
+  const overrides = parsePaneWidthOverrides(raw);
   return {
-    left: parseStoredWidth(record.left, "left", defaults.left),
-    right: parseStoredWidth(record.right, "right", defaults.right),
+    left: overrides.left ?? fallback.left,
+    right: overrides.right ?? fallback.right,
   };
 }
 
-function parseStoredWidth(value: unknown, side: PaneSide, fallback: number): number {
+function parseStoredWidth(value: unknown, side: PaneSide): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) {
-    return fallback;
+    return null;
   }
   const limits = PANE_LIMITS[side];
   if (value < limits.min || value > limits.max) {
-    return fallback;
+    return null;
   }
   return Math.round(value);
 }
@@ -113,6 +145,14 @@ export function defaultPaneSections(): PaneSectionState {
     runs: false,
     results: false,
   };
+}
+
+/** Open one section body inside its pane. */
+export function revealPaneSection(
+  state: PaneSectionState,
+  section: PaneSectionId,
+): PaneSectionState {
+  return { ...state, [section]: false };
 }
 
 export function serializePaneSections(state: PaneSectionState): string {
@@ -209,19 +249,36 @@ function browserStorage(): StorageLike | null {
   }
 }
 
-export function readPaneWidths(storage: StorageLike | null = browserStorage()): PaneWidth {
+export function readPaneWidths(
+  storage: StorageLike | null = browserStorage(),
+  fallback: PaneWidth = responsivePaneWidths(),
+): PaneWidth {
   if (storage === null) {
-    return defaultPaneWidths();
+    return fallback;
   }
   try {
-    return parsePaneWidths(storage.getItem(PANE_WIDTHS_STORAGE_KEY));
+    return parsePaneWidths(storage.getItem(PANE_WIDTHS_STORAGE_KEY), fallback);
   } catch {
-    return defaultPaneWidths();
+    return fallback;
+  }
+}
+
+/** Stored widths the analyst set; a missing side follows the responsive token. */
+export function readPaneWidthOverrides(
+  storage: StorageLike | null = browserStorage(),
+): PaneWidthOverrides {
+  if (storage === null) {
+    return {};
+  }
+  try {
+    return parsePaneWidthOverrides(storage.getItem(PANE_WIDTHS_STORAGE_KEY));
+  } catch {
+    return {};
   }
 }
 
 export function writePaneWidths(
-  widths: PaneWidth,
+  widths: PaneWidthOverrides,
   storage: StorageLike | null = browserStorage(),
 ): void {
   if (storage === null) {

@@ -14,7 +14,10 @@ import {
   clampPaneWidth,
   readPaneSections,
   readPaneVisibility,
+  readPaneWidthOverrides,
   readPaneWidths,
+  responsivePaneWidths,
+  revealPaneSection,
   setPaneVisibility,
   togglePaneVisibility,
   writePaneSections,
@@ -25,6 +28,7 @@ import {
   type PaneSide,
   type PaneVisibility,
   type PaneWidth,
+  type PaneWidthOverrides,
 } from "./paneLayout";
 import { StatusBar } from "./statusBar";
 import { TOOLBAR_ICONS, Toolbar, type ToolbarAction } from "./toolbar";
@@ -84,13 +88,20 @@ export function AppShell(): React.ReactElement {
   const [linkSourceId, setLinkSourceId] = useState<string | null>(null);
   const [linkLabel, setLinkLabel] = useState("");
   const [paneWidths, setPaneWidths] = useState<PaneWidth>(() => readPaneWidths());
+  const [paneOverrides, setPaneOverrides] = useState<PaneWidthOverrides>(() =>
+    readPaneWidthOverrides(),
+  );
   const [collapsedSections, setCollapsedSections] = useState<PaneSectionState>(() =>
     readPaneSections(),
   );
   const [visibility, setVisibility] = useState<PaneVisibility>(() => readPaneVisibility());
+  const paneOverridesRef = useRef(paneOverrides);
+  paneOverridesRef.current = paneOverrides;
 
   const setPaneWidth = useCallback((side: PaneSide, width: number) => {
-    setPaneWidths((current) => ({ ...current, [side]: clampPaneWidth(side, width) }));
+    const clamped = clampPaneWidth(side, width);
+    setPaneWidths((current) => ({ ...current, [side]: clamped }));
+    setPaneOverrides((current) => ({ ...current, [side]: clamped }));
   }, []);
 
   const setPaneVisible = useCallback((side: PaneSide, visible: boolean) => {
@@ -106,8 +117,24 @@ export function AppShell(): React.ReactElement {
 
   // Storage writes live in effects; state updaters stay pure.
   useEffect(() => {
-    writePaneWidths(paneWidths);
-  }, [paneWidths]);
+    writePaneWidths(paneOverrides);
+  }, [paneOverrides]);
+
+  // The stylesheet tokens follow the viewport; the resizer needs the same width.
+  useEffect(() => {
+    const syncResponsiveWidths = () => {
+      const responsive = responsivePaneWidths();
+      setPaneWidths((current) => {
+        const next = {
+          left: paneOverridesRef.current.left ?? responsive.left,
+          right: paneOverridesRef.current.right ?? responsive.right,
+        };
+        return next.left === current.left && next.right === current.right ? current : next;
+      });
+    };
+    window.addEventListener("resize", syncResponsiveWidths);
+    return () => window.removeEventListener("resize", syncResponsiveWidths);
+  }, []);
 
   useEffect(() => {
     writePaneSections(collapsedSections);
@@ -139,13 +166,24 @@ export function AppShell(): React.ReactElement {
     [updatePaneSections],
   );
 
+  /** Opens a pane and the section an action works in. */
+  const showPaneSection = useCallback(
+    (side: PaneSide, section: PaneSectionId) => {
+      setPaneVisible(side, true);
+      updatePaneSections((current) => revealPaneSection(current, section));
+    },
+    [setPaneVisible, updatePaneSections],
+  );
+
   const workspaceStyle = useMemo(
     () =>
       ({
-        "--panel-left-width": `${paneWidths.left}px`,
-        "--panel-right-width": `${paneWidths.right}px`,
+        "--panel-left-width":
+          paneOverrides.left === undefined ? undefined : `${paneOverrides.left}px`,
+        "--panel-right-width":
+          paneOverrides.right === undefined ? undefined : `${paneOverrides.right}px`,
       }) as React.CSSProperties,
-    [paneWidths],
+    [paneOverrides],
   );
 
   const selectedEntityId = state.selection.entityIds[0];
@@ -321,15 +359,14 @@ export function AppShell(): React.ReactElement {
 
   /** Shows the results filter, which lives in the right pane. */
   const openFilters = useCallback(() => {
-    setPaneVisible("right", true);
-    updatePaneSections((current) => ({ ...current, results: false }));
-  }, [setPaneVisible, updatePaneSections]);
+    showPaneSection("right", "results");
+  }, [showPaneSection]);
 
   const shortcutHandlers = useMemo<ShortcutHandlers>(
     () => ({
       newInvestigation: createInvestigationWithPrompt,
-      openInvestigation: () => setPaneVisible("left", true),
-      addEntity: () => setPaneVisible("left", true),
+      openInvestigation: () => showPaneSection("left", "investigations"),
+      addEntity: () => showPaneSection("left", "entities"),
       addLink: startLink,
       deleteSelection,
       runTransform: () => runTransforms(false),
@@ -360,7 +397,7 @@ export function AppShell(): React.ReactElement {
       deleteSelection,
       openFilters,
       runTransforms,
-      setPaneVisible,
+      showPaneSection,
       startLink,
       state.history.running,
       togglePane,
@@ -394,7 +431,7 @@ export function AppShell(): React.ReactElement {
             id: "file.open",
             label: "Open investigation",
             shortcutLabel: formatBinding(bindings.openInvestigation),
-            onSelect: () => setPaneVisible("left", true),
+            onSelect: () => showPaneSection("left", "investigations"),
           },
           {
             id: "file.rename",
@@ -462,7 +499,7 @@ export function AppShell(): React.ReactElement {
             label: "Add entity",
             shortcutLabel: formatBinding(bindings.addEntity),
             separatorBefore: true,
-            onSelect: () => setPaneVisible("left", true),
+            onSelect: () => showPaneSection("left", "entities"),
           },
           {
             id: "edit.addLink",
@@ -633,7 +670,7 @@ export function AppShell(): React.ReactElement {
       investigationTitles,
       runTransforms,
       selectedEntity,
-      setPaneVisible,
+      showPaneSection,
       startLink,
       state.activeInvestigationId,
       state.history,
@@ -654,7 +691,7 @@ export function AppShell(): React.ReactElement {
         group: "edit",
         label: "Add entity",
         icon: TOOLBAR_ICONS.addEntity,
-        onSelect: () => setPaneVisible("left", true),
+        onSelect: () => showPaneSection("left", "entities"),
       },
       {
         id: "addLink",
@@ -727,7 +764,7 @@ export function AppShell(): React.ReactElement {
         onSelect: () => setSettingsOpen(true),
       },
     ],
-    [commands, deleteSelection, graphCommand, setPaneVisible, startLink, state.filter, state.layout, state.panels.logs, state.selection],
+    [commands, deleteSelection, graphCommand, showPaneSection, startLink, state.filter, state.layout, state.panels.logs, state.selection],
   );
 
   const filterActive = state.filter.typeId !== null || state.filter.text.trim() !== "";
@@ -749,7 +786,13 @@ export function AppShell(): React.ReactElement {
     return applicableTransforms(state.plugins, contextEntity?.type ?? selectedTypeId);
   }, [contextMenu?.entityId, selectedTypeId, state.graph.entities, state.plugins]);
 
-  const openInvestigation = useCallback((id: string) => void commands.openInvestigation(id), [commands]);
+  const openInvestigation = useCallback(
+    (id: string) => {
+      showPaneSection("left", "investigations");
+      void commands.openInvestigation(id);
+    },
+    [commands, showPaneSection],
+  );
   const createInvestigation = useCallback((title: string) => void commands.createInvestigation(title), [commands]);
   const renameInvestigation = useCallback(
     (id: string, title: string) => void commands.renameInvestigation(id, title),

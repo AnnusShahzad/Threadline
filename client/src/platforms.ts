@@ -132,7 +132,7 @@ export const USERNAME_PLATFORM_SIMPLE_ICONS: Readonly<
  * The input is trusted build-time Simple Icons data, not user markup; the
  * sanitizer stays as defense in depth for the data URL it produces.
  */
-export function sanitizeSvg(svg: string): string {
+function sanitizeSvg(svg: string): string {
   return svg
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")

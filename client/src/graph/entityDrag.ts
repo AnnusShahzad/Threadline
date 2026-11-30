@@ -42,7 +42,7 @@ export function parseEntityPayload(text: string): DraggedEntityPayload | null {
 }
 
 /** True when the payload names an entity type the registry knows. */
-export function isKnownEntityType(
+function isKnownEntityType(
   payload: DraggedEntityPayload,
   knownTypeIds: Iterable<string>,
 ): boolean {

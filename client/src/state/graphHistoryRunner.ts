@@ -95,11 +95,14 @@ export class GraphHistoryRunner {
    * Run one history entry against the API and return its updated form.
    *
    * A failed call rejects; the caller keeps the history stacks untouched.
+   * `isStale` reports that the graph changed under the run; the runner then
+   * stops before the next write and returns the entry unrestored.
    */
   async apply(
     entry: GraphHistoryEntry,
     direction: "undo" | "redo",
     investigationId: string,
+    isStale?: () => boolean,
   ): Promise<GraphHistoryEntry> {
     // Snapshot the mappings; a reset during this run swaps the runner maps
     // and must not strip the ids this restore already resolved.
@@ -108,6 +111,9 @@ export class GraphHistoryRunner {
     const commands = direction === "undo" ? undoCommands(entry) : redoCommands(entry);
     let updated = entry;
     for (const command of commands) {
+      if (isStale?.() === true) {
+        return updated;
+      }
       switch (command.kind) {
         case "deleteEntity":
           await this.api.deleteEntity(resolveId(remaps.entities, command.entityId));
@@ -170,6 +176,9 @@ export class GraphHistoryRunner {
           );
           const oldEdgeIds = deletedEntityEdges.get(updated.entityId) ?? [];
           for (const [index, edge] of command.edges.entries()) {
+            if (isStale?.() === true) {
+              return updated;
+            }
             const restored = await this.api.addEdge(investigationId, {
               source_id: resolveId(remaps.entities, edge.source_id),
               target_id: resolveId(remaps.entities, edge.target_id),
