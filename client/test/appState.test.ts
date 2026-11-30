@@ -51,6 +51,13 @@ function activeState() {
   };
 }
 
+test("the logs panel toggles on its own", () => {
+  const shown = appReducer(initialState, { kind: "logs/toggle" });
+
+  assert.equal(shown.panels.logs, true);
+  assert.equal(appReducer(shown, { kind: "logs/toggle" }).panels.logs, false);
+});
+
 test("deleting active investigation clears graph-bound state", () => {
   const next = appReducer(activeState(), { kind: "investigation/remove", id: "investigation-a" });
 

@@ -97,6 +97,23 @@ test("default bindings match the documented table", () => {
   assert.equal(DEFAULT_SHORTCUTS.layoutBreadthfirst.key, "3");
 });
 
+test("left and right panes bind to ctrl+b and ctrl+i", () => {
+  assert.deepEqual(DEFAULT_SHORTCUTS.toggleLeftPane, {
+    command: "toggleLeftPane",
+    key: "b",
+    ctrlOrMeta: true,
+    shift: false,
+    alt: false,
+  });
+  assert.deepEqual(DEFAULT_SHORTCUTS.toggleRightPane, {
+    command: "toggleRightPane",
+    key: "i",
+    ctrlOrMeta: true,
+    shift: false,
+    alt: false,
+  });
+});
+
 test("defaultShortcutMap returns independent copies", () => {
   const first = defaultShortcutMap();
   first.newInvestigation.key = "x";

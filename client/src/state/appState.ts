@@ -19,8 +19,6 @@ export type LogEntry = {
 
 export type LayoutName = "grid" | "concentric" | "breadthfirst";
 
-export type PanelName = "palette" | "inspector" | "logs";
-
 export type HealthState = {
   backend: "unknown" | "ok" | "degraded" | "unreachable";
   database: string;
@@ -37,7 +35,7 @@ export type AppState = {
   runs: TransformRun[];
   settings: { available: boolean; error: string | null; items: SettingDescriptor[] };
   layout: LayoutName;
-  panels: Record<PanelName, boolean>;
+  panels: { logs: boolean };
   logs: LogEntry[];
   filter: { typeId: string | null; text: string };
   highlightedEntityIds: string[];
@@ -63,7 +61,7 @@ export const initialState: AppState = {
   runs: [],
   settings: { available: true, error: null, items: [] },
   layout: "grid",
-  panels: { palette: true, inspector: true, logs: false },
+  panels: { logs: false },
   logs: [],
   filter: { typeId: null, text: "" },
   highlightedEntityIds: [],
@@ -82,8 +80,7 @@ export type AppAction =
   | { kind: "runs/upsert"; run: TransformRun }
   | { kind: "settings/set"; available: boolean; error: string | null; items: SettingDescriptor[] }
   | { kind: "layout/set"; layout: LayoutName }
-  | { kind: "panel/toggle"; panel: PanelName }
-  | { kind: "panel/show"; panel: PanelName }
+  | { kind: "logs/toggle" }
   | { kind: "filter/set"; typeId: string | null; text: string }
   | { kind: "highlight/set"; entityIds: string[] }
   | { kind: "log/append"; entry: Omit<LogEntry, "id" | "at"> }
@@ -153,15 +150,10 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       };
     case "layout/set":
       return { ...state, layout: action.layout };
-    case "panel/toggle":
+    case "logs/toggle":
       return {
         ...state,
-        panels: { ...state.panels, [action.panel]: !state.panels[action.panel] },
-      };
-    case "panel/show":
-      return {
-        ...state,
-        panels: { ...state.panels, [action.panel]: true },
+        panels: { logs: !state.panels.logs },
       };
     case "filter/set":
       return { ...state, filter: { typeId: action.typeId, text: action.text } };

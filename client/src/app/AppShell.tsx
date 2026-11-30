@@ -15,6 +15,8 @@ import {
   readPaneSections,
   readPaneVisibility,
   readPaneWidths,
+  setPaneVisibility,
+  togglePaneVisibility,
   writePaneSections,
   writePaneVisibility,
   writePaneWidths,
@@ -83,7 +85,7 @@ export function AppShell(): React.ReactElement {
   const [collapsedSections, setCollapsedSections] = useState<PaneSectionState>(() =>
     readPaneSections(),
   );
-  const [paneVisibility, setPaneVisibility] = useState<PaneVisibility>(() => readPaneVisibility());
+  const [visibility, setVisibility] = useState<PaneVisibility>(() => readPaneVisibility());
 
   const setPaneWidth = useCallback((side: PaneSide, width: number) => {
     setPaneWidths((current) => {
@@ -94,40 +96,30 @@ export function AppShell(): React.ReactElement {
   }, []);
 
   const setPaneVisible = useCallback((side: PaneSide, visible: boolean) => {
-    setPaneVisibility((current) => {
-      const next = { ...current, [side]: visible };
+    setVisibility((current) => {
+      const next = setPaneVisibility(current, side, visible);
       writePaneVisibility(next);
       return next;
     });
   }, []);
 
-  const leftPaneVisible = state.panels.palette && paneVisibility.left;
-  const rightPaneVisible = state.panels.inspector && paneVisibility.right;
+  const togglePane = useCallback((side: PaneSide) => {
+    setVisibility((current) => {
+      const next = togglePaneVisibility(current, side);
+      writePaneVisibility(next);
+      return next;
+    });
+  }, []);
 
-  const toggleLeftPane = useCallback(() => {
-    if (leftPaneVisible) {
-      setPaneVisible("left", false);
-      return;
-    }
-    setPaneVisible("left", true);
-    commands.showPanel("palette");
-  }, [commands, leftPaneVisible, setPaneVisible]);
-
-  const toggleRightPane = useCallback(() => {
-    if (rightPaneVisible) {
-      setPaneVisible("right", false);
-      return;
-    }
-    setPaneVisible("right", true);
-    commands.showPanel("inspector");
-  }, [commands, rightPaneVisible, setPaneVisible]);
+  const leftPaneVisible = visibility.left;
+  const rightPaneVisible = visibility.right;
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       adapterRef.current?.resize();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [paneVisibility]);
+  }, [visibility]);
 
   const togglePaneSection = useCallback((id: PaneSectionId) => {
     setCollapsedSections((current) => {
@@ -319,22 +311,22 @@ export function AppShell(): React.ReactElement {
 
   /** Shows the results filter, which lives in the right pane. */
   const openFilters = useCallback(() => {
-    commands.showPanel("inspector");
+    setPaneVisible("right", true);
     setCollapsedSections((current) => ({ ...current, results: false }));
-  }, [commands]);
+  }, [setPaneVisible]);
 
   const shortcutHandlers = useMemo<ShortcutHandlers>(
     () => ({
       newInvestigation: createInvestigationWithPrompt,
-      openInvestigation: () => commands.showPanel("palette"),
-      addEntity: () => commands.showPanel("palette"),
+      openInvestigation: () => setPaneVisible("left", true),
+      addEntity: () => setPaneVisible("left", true),
       addLink: startLink,
       deleteSelection,
       runTransform: () => runTransforms(false),
       openFilters,
-      toggleLogs: () => commands.togglePanel("logs"),
-      togglePalette: () => commands.togglePanel("palette"),
-      toggleInspector: () => commands.togglePanel("inspector"),
+      toggleLogs: () => commands.toggleLogs(),
+      toggleLeftPane: () => togglePane("left"),
+      toggleRightPane: () => togglePane("right"),
       openSettings: () => setSettingsOpen(true),
       layoutGrid: () => commands.setLayout("grid"),
       layoutConcentric: () => commands.setLayout("concentric"),
@@ -346,7 +338,9 @@ export function AppShell(): React.ReactElement {
       deleteSelection,
       openFilters,
       runTransforms,
+      setPaneVisible,
       startLink,
+      togglePane,
     ],
   );
 
@@ -377,7 +371,7 @@ export function AppShell(): React.ReactElement {
             id: "file.open",
             label: "Open investigation",
             shortcutLabel: formatBinding(bindings.openInvestigation),
-            onSelect: () => commands.showPanel("palette"),
+            onSelect: () => setPaneVisible("left", true),
           },
           {
             id: "file.rename",
@@ -428,7 +422,7 @@ export function AppShell(): React.ReactElement {
             id: "edit.addEntity",
             label: "Add entity",
             shortcutLabel: formatBinding(bindings.addEntity),
-            onSelect: () => commands.showPanel("palette"),
+            onSelect: () => setPaneVisible("left", true),
           },
           {
             id: "edit.addLink",
@@ -486,15 +480,21 @@ export function AppShell(): React.ReactElement {
             onSelect: () => commands.setLayout("breadthfirst"),
           },
           {
-            id: "view.panels",
-            label: "Toggle panels",
+            id: "view.leftPane",
+            label: "Toggle left panel",
             checkRole: "menuitemcheckbox",
-            checked: state.panels.palette && state.panels.inspector,
+            checked: visibility.left,
+            shortcutLabel: formatBinding(bindings.toggleLeftPane),
             separatorBefore: true,
-            onSelect: () => {
-              commands.togglePanel("palette");
-              commands.togglePanel("inspector");
-            },
+            onSelect: () => togglePane("left"),
+          },
+          {
+            id: "view.rightPane",
+            label: "Toggle right panel",
+            checkRole: "menuitemcheckbox",
+            checked: visibility.right,
+            shortcutLabel: formatBinding(bindings.toggleRightPane),
+            onSelect: () => togglePane("right"),
           },
           {
             id: "view.logs",
@@ -502,7 +502,7 @@ export function AppShell(): React.ReactElement {
             checkRole: "menuitemcheckbox",
             checked: state.panels.logs,
             shortcutLabel: formatBinding(bindings.toggleLogs),
-            onSelect: () => commands.togglePanel("logs"),
+            onSelect: () => commands.toggleLogs(),
           },
         ],
       },
@@ -593,14 +593,16 @@ export function AppShell(): React.ReactElement {
       investigationTitles,
       runTransforms,
       selectedEntity,
+      setPaneVisible,
       startLink,
       state.activeInvestigationId,
       state.layout,
-      state.panels.inspector,
       state.panels.logs,
-      state.panels.palette,
       state.plugins.length,
       state.selection,
+      togglePane,
+      visibility.left,
+      visibility.right,
     ],
   );
 
@@ -611,7 +613,7 @@ export function AppShell(): React.ReactElement {
         group: "edit",
         label: "Add entity",
         icon: TOOLBAR_ICONS.addEntity,
-        onSelect: () => commands.showPanel("palette"),
+        onSelect: () => setPaneVisible("left", true),
       },
       {
         id: "addLink",
@@ -674,7 +676,7 @@ export function AppShell(): React.ReactElement {
         label: "Logs",
         icon: TOOLBAR_ICONS.logs,
         pressed: state.panels.logs,
-        onSelect: () => commands.togglePanel("logs"),
+        onSelect: () => commands.toggleLogs(),
       },
       {
         id: "settings",
@@ -684,7 +686,7 @@ export function AppShell(): React.ReactElement {
         onSelect: () => setSettingsOpen(true),
       },
     ],
-    [commands, deleteSelection, graphCommand, startLink, state.filter, state.layout, state.panels.logs, state.selection],
+    [commands, deleteSelection, graphCommand, setPaneVisible, startLink, state.filter, state.layout, state.panels.logs, state.selection],
   );
 
   const filterActive = state.filter.typeId !== null || state.filter.text.trim() !== "";
@@ -732,40 +734,38 @@ export function AppShell(): React.ReactElement {
       <MenuBar menus={menus} />
       <Toolbar actions={toolbarActions} />
       <div className="shell__workspace" style={workspaceStyle}>
-        {state.panels.palette ? (
-          <aside
-            className="shell__side shell__side--left"
-            id="shell-left-pane"
-            aria-label="Left panels"
-            hidden={!paneVisibility.left}
+        <aside
+          className="shell__side shell__side--left"
+          id="shell-left-pane"
+          aria-label="Left panels"
+          hidden={!visibility.left}
+        >
+          <CollapsiblePaneSection
+            id="investigations"
+            title="Investigations"
+            collapsed={collapsedSections.investigations}
+            onToggle={togglePaneSection}
           >
-            <CollapsiblePaneSection
-              id="investigations"
-              title="Investigations"
-              collapsed={collapsedSections.investigations}
-              onToggle={togglePaneSection}
-            >
-              <InvestigationPicker
-                investigations={state.investigations}
-                activeId={state.activeInvestigationId}
-                onOpen={openInvestigation}
-                onCreate={createInvestigation}
-                onRename={renameInvestigation}
-                onDelete={deleteInvestigation}
-              />
-            </CollapsiblePaneSection>
-            <CollapsiblePaneSection
-              id="entities"
-              title="Entities"
-              collapsed={collapsedSections.entities}
-              onToggle={togglePaneSection}
-            >
-              <EntityPalette entityTypes={state.entityTypes} onAdd={addEntity} />
-            </CollapsiblePaneSection>
-          </aside>
-        ) : null}
+            <InvestigationPicker
+              investigations={state.investigations}
+              activeId={state.activeInvestigationId}
+              onOpen={openInvestigation}
+              onCreate={createInvestigation}
+              onRename={renameInvestigation}
+              onDelete={deleteInvestigation}
+            />
+          </CollapsiblePaneSection>
+          <CollapsiblePaneSection
+            id="entities"
+            title="Entities"
+            collapsed={collapsedSections.entities}
+            onToggle={togglePaneSection}
+          >
+            <EntityPalette entityTypes={state.entityTypes} onAdd={addEntity} />
+          </CollapsiblePaneSection>
+        </aside>
 
-        {state.panels.palette && paneVisibility.left ? (
+        {visibility.left ? (
           <PaneResizer
             side="left"
             width={paneWidths.left}
@@ -805,10 +805,10 @@ export function AppShell(): React.ReactElement {
               type="button"
               className="pane-toggle pane-toggle--left"
               aria-expanded={leftPaneVisible}
-              aria-controls={state.panels.palette ? "shell-left-pane" : undefined}
+              aria-controls="shell-left-pane"
               aria-label={leftPaneVisible ? "Collapse left panel" : "Show left panel"}
               title={leftPaneVisible ? "Collapse left panel" : "Show left panel"}
-              onClick={toggleLeftPane}
+              onClick={() => togglePane("left")}
             >
               {leftPaneVisible ? (
                 <PanelLeftClose aria-hidden="true" />
@@ -821,10 +821,10 @@ export function AppShell(): React.ReactElement {
               type="button"
               className="pane-toggle pane-toggle--right"
               aria-expanded={rightPaneVisible}
-              aria-controls={state.panels.inspector ? "shell-right-pane" : undefined}
+              aria-controls="shell-right-pane"
               aria-label={rightPaneVisible ? "Collapse right panel" : "Show right panel"}
               title={rightPaneVisible ? "Collapse right panel" : "Show right panel"}
-              onClick={toggleRightPane}
+              onClick={() => togglePane("right")}
             >
               {rightPaneVisible ? (
                 <PanelRightClose aria-hidden="true" />
@@ -942,7 +942,7 @@ export function AppShell(): React.ReactElement {
           ) : null}
         </main>
 
-        {state.panels.inspector && paneVisibility.right ? (
+        {visibility.right ? (
           <PaneResizer
             side="right"
             width={paneWidths.right}
@@ -950,119 +950,117 @@ export function AppShell(): React.ReactElement {
           />
         ) : null}
 
-        {state.panels.inspector ? (
-          <aside
-            className="shell__side shell__side--right"
-            id="shell-right-pane"
-            aria-label="Right panels"
-            hidden={!paneVisibility.right}
+        <aside
+          className="shell__side shell__side--right"
+          id="shell-right-pane"
+          aria-label="Right panels"
+          hidden={!visibility.right}
+        >
+          <CollapsiblePaneSection
+            id="inspector"
+            title="Inspector"
+            collapsed={collapsedSections.inspector}
+            onToggle={togglePaneSection}
           >
-            <CollapsiblePaneSection
-              id="inspector"
-              title="Inspector"
-              collapsed={collapsedSections.inspector}
-              onToggle={togglePaneSection}
-            >
-              <Inspector
-                entity={selectedEntity}
-                observations={state.graph.observations}
-                runs={state.runs}
-                edges={state.graph.edges}
-                onDelete={deleteSelectedEntity}
+            <Inspector
+              entity={selectedEntity}
+              observations={state.graph.observations}
+              runs={state.runs}
+              edges={state.graph.edges}
+              onDelete={deleteSelectedEntity}
+            />
+          </CollapsiblePaneSection>
+          <CollapsiblePaneSection
+            id="transforms"
+            title="Transforms"
+            collapsed={collapsedSections.transforms}
+            onToggle={togglePaneSection}
+          >
+            <div className="panel__body">
+              <TransformMenu
+                plugins={state.plugins}
+                entityTypeId={selectedTypeId}
+                entityId={selectedEntityId}
+                onRun={runTransform}
+                onOpenSettings={() => setSettingsOpen(true)}
+                disabled={state.activeInvestigationId === null}
               />
-            </CollapsiblePaneSection>
-            <CollapsiblePaneSection
-              id="transforms"
-              title="Transforms"
-              collapsed={collapsedSections.transforms}
-              onToggle={togglePaneSection}
-            >
-              <div className="panel__body">
-                <TransformMenu
-                  plugins={state.plugins}
-                  entityTypeId={selectedTypeId}
-                  entityId={selectedEntityId}
-                  onRun={runTransform}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                  disabled={state.activeInvestigationId === null}
-                />
-              </div>
-            </CollapsiblePaneSection>
-            <CollapsiblePaneSection
-              id="runs"
-              title="Runs"
-              collapsed={collapsedSections.runs}
-              onToggle={togglePaneSection}
-            >
-              <div className="panel__body">
-                <RunStatus runs={state.runs} />
-              </div>
-            </CollapsiblePaneSection>
-            <CollapsiblePaneSection
-              id="results"
-              title="Results"
-              collapsed={collapsedSections.results}
-              onToggle={togglePaneSection}
-            >
-              <div className="panel__body">
-                <label className="field">
-                  Filter by type
-                  <select
-                    value={state.filter.typeId ?? ""}
-                    onChange={(event) =>
-                      commands.setFilter(
-                        event.target.value === "" ? null : event.target.value,
-                        state.filter.text,
-                      )
-                    }
-                  >
-                    <option value="">All types</option>
-                    {state.entityTypes.map((type) => (
-                      <option key={type.type_id} value={type.type_id}>
-                        {type.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  Filter by text
-                  <input
-                    type="search"
-                    value={state.filter.text}
-                    placeholder="Value or type"
-                    onChange={(event) => commands.setFilter(state.filter.typeId, event.target.value)}
-                  />
-                </label>
-                <ol className="results">
-                  {visibleEntities.map((entity) => (
-                    <li key={entity.id}>
-                      <button
-                        type="button"
-                        className="results__item"
-                        aria-current={entity.id === selectedEntityId}
-                        onClick={() => selectEntity(entity.id)}
-                      >
-                        <span className="results__type">{entity.type}</span>
-                        <span className="results__value">{entity.value}</span>
-                      </button>
-                    </li>
+            </div>
+          </CollapsiblePaneSection>
+          <CollapsiblePaneSection
+            id="runs"
+            title="Runs"
+            collapsed={collapsedSections.runs}
+            onToggle={togglePaneSection}
+          >
+            <div className="panel__body">
+              <RunStatus runs={state.runs} />
+            </div>
+          </CollapsiblePaneSection>
+          <CollapsiblePaneSection
+            id="results"
+            title="Results"
+            collapsed={collapsedSections.results}
+            onToggle={togglePaneSection}
+          >
+            <div className="panel__body">
+              <label className="field">
+                Filter by type
+                <select
+                  value={state.filter.typeId ?? ""}
+                  onChange={(event) =>
+                    commands.setFilter(
+                      event.target.value === "" ? null : event.target.value,
+                      state.filter.text,
+                    )
+                  }
+                >
+                  <option value="">All types</option>
+                  {state.entityTypes.map((type) => (
+                    <option key={type.type_id} value={type.type_id}>
+                      {type.label}
+                    </option>
                   ))}
-                </ol>
-                {visibleEntities.length === 0 ? (
-                  <p className="panel__empty">
-                    {filterActive
-                      ? "No entities match the current filters."
-                      : "No entities yet. Add one from the palette."}
-                  </p>
-                ) : null}
-              </div>
-            </CollapsiblePaneSection>
-          </aside>
-        ) : null}
+                </select>
+              </label>
+              <label className="field">
+                Filter by text
+                <input
+                  type="search"
+                  value={state.filter.text}
+                  placeholder="Value or type"
+                  onChange={(event) => commands.setFilter(state.filter.typeId, event.target.value)}
+                />
+              </label>
+              <ol className="results">
+                {visibleEntities.map((entity) => (
+                  <li key={entity.id}>
+                    <button
+                      type="button"
+                      className="results__item"
+                      aria-current={entity.id === selectedEntityId}
+                      onClick={() => selectEntity(entity.id)}
+                    >
+                      <span className="results__type">{entity.type}</span>
+                      <span className="results__value">{entity.value}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              {visibleEntities.length === 0 ? (
+                <p className="panel__empty">
+                  {filterActive
+                    ? "No entities match the current filters."
+                    : "No entities yet. Add one from the palette."}
+                </p>
+              ) : null}
+            </div>
+          </CollapsiblePaneSection>
+        </aside>
       </div>
 
       {state.panels.logs ? <LogDrawer logs={state.logs} onClear={commands.clearLogs} /> : null}
-      <StatusBar state={state} onToggleLogs={() => commands.togglePanel("logs")} />
+      <StatusBar state={state} onToggleLogs={() => commands.toggleLogs()} />
 
       <SettingsDialog
         open={settingsOpen}

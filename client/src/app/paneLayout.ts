@@ -149,6 +149,18 @@ export function defaultPaneVisibility(): PaneVisibility {
   return { left: true, right: true };
 }
 
+export function setPaneVisibility(
+  state: PaneVisibility,
+  side: PaneSide,
+  visible: boolean,
+): PaneVisibility {
+  return { ...state, [side]: visible };
+}
+
+export function togglePaneVisibility(state: PaneVisibility, side: PaneSide): PaneVisibility {
+  return setPaneVisibility(state, side, !state[side]);
+}
+
 export function serializePaneVisibility(state: PaneVisibility): string {
   return JSON.stringify({
     left: state.left !== false,

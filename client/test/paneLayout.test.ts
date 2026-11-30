@@ -13,6 +13,8 @@ import {
   readPaneWidths,
   serializePaneSections,
   serializePaneVisibility,
+  setPaneVisibility,
+  togglePaneVisibility,
   writePaneVisibility,
   writePaneWidths,
   type PaneSide,
@@ -131,4 +133,26 @@ test("visibility round trips through storage", () => {
 
   assert.equal(storage.items.get("threadline.paneVisibility.v1"), '{"left":false,"right":true}');
   assert.deepEqual(readPaneVisibility(storage), { left: false, right: true });
+});
+
+test("toggling visibility changes one side only", () => {
+  const visible = defaultPaneVisibility();
+
+  assert.deepEqual(togglePaneVisibility(visible, "left"), { left: false, right: true });
+  assert.deepEqual(togglePaneVisibility(visible, "right"), { left: true, right: false });
+  assert.deepEqual(togglePaneVisibility({ left: false, right: false }, "left"), {
+    left: true,
+    right: false,
+  });
+});
+
+test("visibility can be set on one side only", () => {
+  assert.deepEqual(setPaneVisibility({ left: false, right: false }, "left", true), {
+    left: true,
+    right: false,
+  });
+  assert.deepEqual(setPaneVisibility({ left: true, right: true }, "right", false), {
+    left: true,
+    right: false,
+  });
 });

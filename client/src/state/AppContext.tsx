@@ -23,7 +23,6 @@ import {
   type AppState,
   type LayoutName,
   type LogEntry,
-  type PanelName,
 } from "./appState";
 import { GraphRequestGate } from "./graphRequest";
 
@@ -50,8 +49,7 @@ export type AppCommands = {
   deleteSetting(settingId: string): Promise<void>;
   startTransform(transformId: string, entityId: string): Promise<void>;
   setLayout(layout: LayoutName): void;
-  togglePanel(panel: PanelName): void;
-  showPanel(panel: PanelName): void;
+  toggleLogs(): void;
   setFilter(typeId: string | null, text: string): void;
   select(entityIds: string[], edgeIds: string[]): void;
   clearLogs(): void;
@@ -442,12 +440,8 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
     dispatch({ kind: "layout/set", layout });
   }, []);
 
-  const togglePanel = useCallback((panel: PanelName) => {
-    dispatch({ kind: "panel/toggle", panel });
-  }, []);
-
-  const showPanel = useCallback((panel: PanelName) => {
-    dispatch({ kind: "panel/show", panel });
+  const toggleLogs = useCallback(() => {
+    dispatch({ kind: "logs/toggle" });
   }, []);
 
   const setFilter = useCallback((typeId: string | null, text: string) => {
@@ -482,8 +476,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       deleteSetting,
       startTransform,
       setLayout,
-      togglePanel,
-      showPanel,
+      toggleLogs,
       setFilter,
       select,
       clearLogs,
@@ -511,9 +504,8 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       select,
       setFilter,
       setLayout,
-      showPanel,
       startTransform,
-      togglePanel,
+      toggleLogs,
     ],
   );
 
