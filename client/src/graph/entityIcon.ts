@@ -6,6 +6,12 @@ import {
 } from "../platforms.ts";
 import { iconDataUrl } from "./icons.ts";
 
+/** Brand icon data URLs by platform and colour; one entry per pair. */
+const brandIconCache = new Map<string, string>();
+
+/** Brand marks already built, keyed by platform and colour. */
+export const platformBrandIconCache: ReadonlyMap<string, string> = brandIconCache;
+
 /** Brand mark of one platform, tinted to the graph palette. */
 function platformBrandIcon(platform: string, colour: string): string | null {
   const id = normalizePlatformId(platform);
@@ -15,10 +21,19 @@ function platformBrandIcon(platform: string, colour: string): string | null {
   if (USERNAME_PLATFORM_SIMPLE_ICONS[id] === null) {
     return null;
   }
+  const key = `${id}|${colour}`;
+  const cached = brandIconCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
   const svg = decodeURIComponent(
     platformIconDataUrl(id).replace(/^data:image\/svg\+xml,/, ""),
   );
-  return `data:image/svg+xml,${encodeURIComponent(svg.replace("<svg ", `<svg fill="${colour}" `))}`;
+  const url = `data:image/svg+xml,${encodeURIComponent(
+    svg.replace("<svg ", `<svg fill="${colour}" `),
+  )}`;
+  brandIconCache.set(key, url);
+  return url;
 }
 
 /**

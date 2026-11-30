@@ -21,7 +21,6 @@ export {
   SHORTCUT_STORAGE_VERSION,
   getLocalStorage,
   loadShortcuts,
-  resetShortcuts,
   saveShortcuts,
 } from "./storage";
 export type { ShortcutStorage } from "./storage";

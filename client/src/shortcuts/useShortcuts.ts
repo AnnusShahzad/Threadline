@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { defaultShortcutMap } from "./defaults.ts";
 import { decideShortcutEvent } from "./keys.ts";
-import { loadShortcuts, resetShortcuts, saveShortcuts } from "./storage.ts";
+import { loadShortcuts, saveShortcuts } from "./storage.ts";
 import type { ShortcutCommand, ShortcutKeyEvent, ShortcutMap } from "./types.ts";
 
 export type ShortcutHandlers = Partial<Record<ShortcutCommand, () => void>>;
@@ -60,7 +60,6 @@ export type ShortcutBindingsState = {
   bindings: ShortcutMap;
   /** Applies and persists the map; returns false when storage refused the write. */
   setBindings(next: ShortcutMap): boolean;
-  resetBindings(): void;
 };
 
 /** Loads saved shortcuts and keeps local storage in sync with state. */
@@ -75,10 +74,5 @@ export function useShortcutBindings(): ShortcutBindingsState {
     return saved;
   }, []);
 
-  const resetBindings = useCallback((): void => {
-    resetShortcuts();
-    setBindingsState(defaultShortcutMap());
-  }, []);
-
-  return { bindings, setBindings, resetBindings };
+  return { bindings, setBindings };
 }

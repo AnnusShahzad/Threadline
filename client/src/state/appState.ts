@@ -7,6 +7,9 @@ import type {
   TransformRun,
 } from "../api/types";
 import {
+  EMPTY_GRAPH_HISTORY,
+  canRedo,
+  canUndo,
   moveRedoToUndo,
   moveUndoToRedo,
   pushHistoryEntry,
@@ -74,7 +77,7 @@ export const initialState: AppState = {
   logs: [],
   filter: { typeId: null, text: "" },
   highlightedEntityIds: [],
-  history: { undo: [], redo: [], running: false },
+  history: { ...EMPTY_GRAPH_HISTORY, running: false },
 };
 
 export type AppAction =
@@ -201,7 +204,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         history: {
           ...state.history,
-          running: state.history.undo.length > 0 || state.history.redo.length > 0,
+          running: canUndo(state.history) || canRedo(state.history),
         },
       };
     case "history/end":

@@ -174,7 +174,6 @@ export const EntityPalette = memo(function EntityPalette({
           onCreated={(entity) => {
             setEditorTypeId(null);
             commands.select([entity.id], []);
-            void commands.refreshGraph();
           }}
         />
       )}

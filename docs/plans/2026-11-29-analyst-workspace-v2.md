@@ -39,8 +39,8 @@ export type ShortcutCommand =
   | "runTransform"
   | "openFilters"
   | "toggleLogs"
-  | "togglePalette"
-  | "toggleInspector"
+  | "toggleLeftPane"
+  | "toggleRightPane"
   | "openSettings"
   | "layoutGrid"
   | "layoutConcentric"
@@ -172,8 +172,8 @@ Workers must not edit files owned by another worker.
 | runTransform | Ctrl/Cmd+Enter |
 | openFilters | Ctrl/Cmd+F |
 | toggleLogs | Ctrl/Cmd+J |
-| togglePalette | Ctrl/Cmd+B |
-| toggleInspector | Ctrl/Cmd+I |
+| toggleLeftPane | Ctrl/Cmd+B |
+| toggleRightPane | Ctrl/Cmd+I |
 | openSettings | Ctrl/Cmd+, |
 | layoutGrid | Ctrl/Cmd+1 |
 | layoutConcentric | Ctrl/Cmd+2 |

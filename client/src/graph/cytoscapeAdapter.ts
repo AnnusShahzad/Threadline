@@ -273,6 +273,10 @@ export class GraphAdapter {
         removedEdgeIds.push(edgeId);
       }
     }
+    // A dropped entity keeps no position; the map would grow without bound.
+    for (const entityId of removedEntityIds) {
+      this.entityPositions.delete(entityId);
+    }
 
     const additions: ElementDefinition[] = [];
     const updates: Array<{

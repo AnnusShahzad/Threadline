@@ -248,6 +248,32 @@ export function isDialogTarget(target: EventTarget | null): boolean {
   return dialog !== null && dialog !== undefined;
 }
 
+/**
+ * True when the target's document holds an open dialog.
+ *
+ * Focus can sit on body or static text while a modal is open, so the dialog
+ * lookup goes through the owner document, not the target's ancestry.
+ */
+function hasOpenDialog(target: EventTarget | null): boolean {
+  if (target === null || typeof target !== "object") {
+    return false;
+  }
+  const element = target as {
+    ownerDocument?: { querySelector?: (selector: string) => unknown } | null;
+    querySelector?: (selector: string) => unknown;
+  };
+  // A document target has no owner document; it queries itself.
+  const scope =
+    element.ownerDocument !== null && element.ownerDocument !== undefined
+      ? element.ownerDocument
+      : element;
+  if (typeof scope.querySelector !== "function") {
+    return false;
+  }
+  const dialog = scope.querySelector('[role="dialog"]');
+  return dialog !== null && dialog !== undefined;
+}
+
 export type ShortcutEventDecision = {
   command: ShortcutCommand | null;
   preventDefault: boolean;
@@ -268,7 +294,7 @@ export function decideShortcutEvent(
     return { command: null, preventDefault: false, runCommand: false };
   }
   const target = event.target ?? null;
-  if (isDialogTarget(target)) {
+  if (isDialogTarget(target) || hasOpenDialog(target)) {
     return { command, preventDefault: false, runCommand: false };
   }
   if (!isEditableTarget(target)) {

@@ -46,6 +46,7 @@ import {
 } from "../shortcuts";
 import { useApp } from "../state/AppContext";
 import type { LayoutName } from "../state/appState";
+import { canRedo, canUndo } from "../state/graphHistory";
 
 function moveContextMenuFocus(menu: HTMLElement, key: string): void {
   const enabled = [
@@ -89,31 +90,32 @@ export function AppShell(): React.ReactElement {
   const [visibility, setVisibility] = useState<PaneVisibility>(() => readPaneVisibility());
 
   const setPaneWidth = useCallback((side: PaneSide, width: number) => {
-    setPaneWidths((current) => {
-      const next = { ...current, [side]: clampPaneWidth(side, width) };
-      writePaneWidths(next);
-      return next;
-    });
+    setPaneWidths((current) => ({ ...current, [side]: clampPaneWidth(side, width) }));
   }, []);
 
   const setPaneVisible = useCallback((side: PaneSide, visible: boolean) => {
-    setVisibility((current) => {
-      const next = setPaneVisibility(current, side, visible);
-      writePaneVisibility(next);
-      return next;
-    });
+    setVisibility((current) => setPaneVisibility(current, side, visible));
   }, []);
 
   const togglePane = useCallback((side: PaneSide) => {
-    setVisibility((current) => {
-      const next = togglePaneVisibility(current, side);
-      writePaneVisibility(next);
-      return next;
-    });
+    setVisibility((current) => togglePaneVisibility(current, side));
   }, []);
 
   const leftPaneVisible = visibility.left;
   const rightPaneVisible = visibility.right;
+
+  // Storage writes live in effects; state updaters stay pure.
+  useEffect(() => {
+    writePaneWidths(paneWidths);
+  }, [paneWidths]);
+
+  useEffect(() => {
+    writePaneSections(collapsedSections);
+  }, [collapsedSections]);
+
+  useEffect(() => {
+    writePaneVisibility(visibility);
+  }, [visibility]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -122,14 +124,10 @@ export function AppShell(): React.ReactElement {
     return () => window.cancelAnimationFrame(frame);
   }, [visibility]);
 
-  /** Applies a section change and stores the new state. */
+  /** Applies a section change to the pane state. */
   const updatePaneSections = useCallback(
     (update: (current: PaneSectionState) => PaneSectionState) => {
-      setCollapsedSections((current) => {
-        const next = update(current);
-        writePaneSections(next);
-        return next;
-      });
+      setCollapsedSections((current) => update(current));
     },
     [],
   );
@@ -448,7 +446,7 @@ export function AppShell(): React.ReactElement {
             label: "Undo",
             shortcutLabel: formatBinding(bindings.undo),
             ariaKeyShortcuts: ariaKeyShortcuts(bindings.undo),
-            disabled: state.history.running || state.history.undo.length === 0,
+            disabled: state.history.running || !canUndo(state.history),
             onSelect: () => void commands.undo(),
           },
           {
@@ -456,7 +454,7 @@ export function AppShell(): React.ReactElement {
             label: "Redo",
             shortcutLabel: formatBinding(bindings.redo),
             ariaKeyShortcuts: ariaKeyShortcuts(bindings.redo),
-            disabled: state.history.running || state.history.redo.length === 0,
+            disabled: state.history.running || !canRedo(state.history),
             onSelect: () => void commands.redo(),
           },
           {

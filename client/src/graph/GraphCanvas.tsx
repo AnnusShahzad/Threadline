@@ -195,12 +195,10 @@ export function GraphCanvas({
             if (editorPosition !== undefined) {
               adapterRef.current?.setEntityPosition(entity.id, editorPosition);
             }
-            void commands.refreshGraph();
           }}
           onRenamed={(entity) => {
             setEditor(null);
             commands.select([entity.id], []);
-            void commands.refreshGraph();
           }}
         />
       )}

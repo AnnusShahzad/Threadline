@@ -21,7 +21,6 @@ import {
 import {
   SHORTCUT_STORAGE_KEY,
   loadShortcuts,
-  resetShortcuts,
   saveShortcuts,
 } from "../src/shortcuts/storage.ts";
 import type { ShortcutCommand, ShortcutKeyEvent, ShortcutMap } from "../src/shortcuts/types.ts";
@@ -36,10 +35,6 @@ class MemoryStorage {
 
   setItem(key: string, value: string): void {
     this.items.set(key, value);
-  }
-
-  removeItem(key: string): void {
-    this.items.delete(key);
   }
 }
 
@@ -220,6 +215,38 @@ test("events inside a dialog never trigger global shortcuts", () => {
   assert.equal(decision.preventDefault, false);
   assert.equal(decision.runCommand, false);
 });
+test("an open dialog suppresses global commands even when focus sits outside it", () => {
+  const outsideDialog = {
+    closest: () => null,
+    ownerDocument: {
+      querySelector: (selector: string) => (selector === '[role="dialog"]' ? {} : null),
+    },
+  } as unknown as EventTarget;
+
+  const decision = decideShortcutEvent(
+    keyEvent("n", { ctrlKey: true, target: outsideDialog }),
+    defaultShortcutMap(),
+  );
+  assert.equal(decision.command, "newInvestigation");
+  assert.equal(decision.preventDefault, false);
+  assert.equal(decision.runCommand, false);
+});
+
+test("no open dialog leaves global commands running", () => {
+  const outsideDialog = {
+    closest: () => null,
+    ownerDocument: {
+      querySelector: () => null,
+    },
+  } as unknown as EventTarget;
+
+  const decision = decideShortcutEvent(
+    keyEvent("n", { ctrlKey: true, target: outsideDialog }),
+    defaultShortcutMap(),
+  );
+  assert.equal(decision.runCommand, true);
+});
+
 test("findConflict reports the command holding a combination", () => {
   const map = defaultShortcutMap();
   const candidate = { key: "n", ctrlOrMeta: true, shift: false, alt: false };
@@ -281,12 +308,21 @@ test("invalid stored bindings fall back per command", () => {
   assert.equal(loaded.openInvestigation.key, "o");
 });
 
-test("reset removes stored overrides", () => {
+test("saved defaults replace earlier overrides", () => {
   const storage = new MemoryStorage();
+  const changed = defaultShortcutMap();
+  changed.newInvestigation = {
+    command: "newInvestigation",
+    key: "k",
+    ctrlOrMeta: true,
+    shift: false,
+    alt: false,
+  };
+  saveShortcuts(changed, storage);
   saveShortcuts(defaultShortcutMap(), storage);
-  resetShortcuts(storage);
-  assert.equal(storage.getItem(SHORTCUT_STORAGE_KEY), null);
-  assert.deepEqual(loadShortcuts(defaultShortcutMap(), storage), defaultShortcutMap());
+
+  const loaded = loadShortcuts(defaultShortcutMap(), storage);
+  assert.equal(loaded.newInvestigation.key, "n");
 });
 
 test("undo and redo ship with history defaults", () => {

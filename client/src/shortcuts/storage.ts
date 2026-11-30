@@ -6,7 +6,6 @@ export const SHORTCUT_STORAGE_VERSION = 1;
 export type ShortcutStorage = {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
-  removeItem(key: string): void;
 };
 
 /** Local storage when the browser exposes it; privacy modes can block access. */
@@ -118,17 +117,5 @@ export function saveShortcuts(
     return true;
   } catch {
     return false;
-  }
-}
-
-/** Drops saved overrides so the defaults apply again. */
-export function resetShortcuts(storage: ShortcutStorage | null = getLocalStorage()): void {
-  if (storage === null) {
-    return;
-  }
-  try {
-    storage.removeItem(SHORTCUT_STORAGE_KEY);
-  } catch {
-    // Storage can refuse removal; defaults still apply for this session.
   }
 }
