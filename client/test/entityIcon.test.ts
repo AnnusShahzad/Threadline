@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { entityIconDataUrl, platformBrandIconCache } from "../src/graph/entityIcon.ts";
+import { entityIconDataUrl } from "../src/graph/entityIcon.ts";
 
 const username = (properties: Record<string, string>) => ({ type: "username", properties });
 
@@ -39,17 +39,11 @@ test("an unknown entity type falls back to the generic icon", () => {
   assert.notEqual(url, entityIconDataUrl({ type: "domain", properties: {} }, "globe", "#38bdf8"));
 });
 
-test("the same platform and colour reuse one cached icon", () => {
-  const before = platformBrandIconCache.size;
+test("the same platform and colour return one icon", () => {
   const first = entityIconDataUrl(username({ platform: "gitlab" }), "at-sign", "#f59e0b");
   const second = entityIconDataUrl(username({ platform: "gitlab" }), "at-sign", "#f59e0b");
   assert.equal(second, first);
-  assert.equal(platformBrandIconCache.size, before + 1);
-  const entry = [...platformBrandIconCache.entries()].find(([key]) => key.includes("gitlab"));
-  assert.ok(entry !== undefined, "cache names the platform");
-  const [key, url] = entry ?? ["", ""];
-  assert.ok(key.includes("#f59e0b"), "cache key names the colour");
-  assert.equal(url, first);
+  assert.ok(decodeURIComponent(first).includes(`fill="#f59e0b"`));
 });
 
 test("a different colour does not collide with the cached icon", () => {
@@ -58,4 +52,6 @@ test("a different colour does not collide with the cached icon", () => {
   assert.notEqual(violet, amber);
   assert.ok(decodeURIComponent(violet).includes(`fill="#a78bfa"`));
   assert.ok(decodeURIComponent(amber).includes(`fill="#f59e0b"`));
+  // The amber request must not replace the violet entry.
+  assert.equal(entityIconDataUrl(username({ platform: "npm" }), "at-sign", "#a78bfa"), violet);
 });

@@ -9,9 +9,6 @@ import { iconDataUrl } from "./icons.ts";
 /** Brand icon data URLs by platform and colour; one entry per pair. */
 const brandIconCache = new Map<string, string>();
 
-/** Brand marks already built, keyed by platform and colour. */
-export const platformBrandIconCache: ReadonlyMap<string, string> = brandIconCache;
-
 /** Brand mark of one platform, tinted to the graph palette. */
 function platformBrandIcon(platform: string, colour: string): string | null {
   const id = normalizePlatformId(platform);
