@@ -107,7 +107,11 @@ export function MenuBar({ menus }: MenuBarProps): React.ReactElement {
     if (item.disabled === true) {
       return;
     }
+    const id = openMenuId;
     setOpenMenuId(null);
+    if (id !== null) {
+      triggerRefs.current.get(id)?.focus();
+    }
     item.onSelect?.();
   };
 

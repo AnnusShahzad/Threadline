@@ -2,7 +2,6 @@ import { Fragment, useState } from "react";
 import type { TransformRun } from "../api/types";
 import { Dialog } from "../app/Dialog";
 import { formatRunDetails } from "./runFormat";
-import "../styles/runs.css";
 
 export type RunOutputDialogProps = {
   run: TransformRun;

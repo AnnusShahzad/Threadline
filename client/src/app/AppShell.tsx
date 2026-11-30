@@ -121,13 +121,24 @@ export function AppShell(): React.ReactElement {
     return () => window.cancelAnimationFrame(frame);
   }, [visibility]);
 
-  const togglePaneSection = useCallback((id: PaneSectionId) => {
-    setCollapsedSections((current) => {
-      const next = { ...current, [id]: !current[id] };
-      writePaneSections(next);
-      return next;
-    });
-  }, []);
+  /** Applies a section change and stores the new state. */
+  const updatePaneSections = useCallback(
+    (update: (current: PaneSectionState) => PaneSectionState) => {
+      setCollapsedSections((current) => {
+        const next = update(current);
+        writePaneSections(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const togglePaneSection = useCallback(
+    (id: PaneSectionId) => {
+      updatePaneSections((current) => ({ ...current, [id]: !current[id] }));
+    },
+    [updatePaneSections],
+  );
 
   const workspaceStyle = useMemo(
     () =>
@@ -312,8 +323,8 @@ export function AppShell(): React.ReactElement {
   /** Shows the results filter, which lives in the right pane. */
   const openFilters = useCallback(() => {
     setPaneVisible("right", true);
-    setCollapsedSections((current) => ({ ...current, results: false }));
-  }, [setPaneVisible]);
+    updatePaneSections((current) => ({ ...current, results: false }));
+  }, [setPaneVisible, updatePaneSections]);
 
   const shortcutHandlers = useMemo<ShortcutHandlers>(
     () => ({

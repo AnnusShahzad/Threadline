@@ -30,8 +30,9 @@ export function handleShortcutEvent(
 }
 
 /**
- * Runs bound commands from a global keydown listener. Typing targets keep
- * native text editing, and browser defaults stop before a command runs.
+ * Runs bound commands from a global keydown listener. Typing targets and open
+ * dialogs keep their native behavior, and browser defaults stop before a
+ * command runs.
  */
 export function useShortcuts(
   bindings: ShortcutMap,

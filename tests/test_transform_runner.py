@@ -55,6 +55,14 @@ if "--describe" in sys.argv:
             "output_type_ids": ["dns_record"],
             "timeout_seconds": 5,
             "settings": ["api_key"],
+        }, {
+            "transform_id": "domain_to_username",
+            "label": "Domain to Username",
+            "source_id": "fake_source",
+            "input_type_ids": ["domain"],
+            "output_type_ids": ["username"],
+            "timeout_seconds": 5,
+            "settings": [],
         }],
         "settings": [{"key": "api_key", "label": "API Key", "required": True, "secret": True}],
     }))
@@ -171,6 +179,20 @@ elif mode == "undeclared_property":
             "type_id": "dns_record",
             "value": "out.example",
             "properties": {"surprise": "value"},
+        }],
+        "edges": [],
+    }))
+elif mode == "username_property":
+    print(json.dumps({
+        "entities": [{
+            "ref": "e1",
+            "type_id": "username",
+            "value": "handle",
+            "properties": {
+                "platform": "github",
+                "profile_url": "https://example.test/handle",
+                "followers": 42,
+            },
         }],
         "edges": [],
     }))
@@ -586,6 +608,40 @@ async def test_declared_property_specs_stay_strict(
 
         assert rejected.status is RunStatus.FAILED
         assert rejected.error_code == "invalid_result"
+    finally:
+        await database.close()
+
+
+async def test_username_results_keep_dynamic_properties(
+    paths: Paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Username test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+        monkeypatch.setenv("FAKE_MODE", "username_property")
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_username")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        assert finished.status is RunStatus.SUCCEEDED
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        observed = next(
+            observation for observation in snapshot.observations if observation.entity_id
+        )
+        assert observed.properties == {
+            "platform": "github",
+            "profile_url": "https://example.test/handle",
+            "followers": 42,
+        }
     finally:
         await database.close()
 

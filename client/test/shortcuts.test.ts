@@ -13,6 +13,7 @@ import {
   decideShortcutEvent,
   findConflict,
   formatBinding,
+  isDialogTarget,
   isEditableTarget,
   matchCommand,
   normalizeKey,
@@ -198,6 +199,27 @@ test("editable targets are ignored while typing", () => {
   assert.equal(isEditableTarget({ tagName: "DIV" } as unknown as EventTarget), false);
 });
 
+test("events inside a dialog never trigger global shortcuts", () => {
+  const insideDialog = {
+    closest: (selector: string) => (selector === '[role="dialog"]' ? {} : null),
+  } as unknown as EventTarget;
+  const outsideDialog = {
+    closest: () => null,
+  } as unknown as EventTarget;
+
+  assert.equal(isDialogTarget(insideDialog), true);
+  assert.equal(isDialogTarget(outsideDialog), false);
+  assert.equal(isDialogTarget(null), false);
+  assert.equal(isDialogTarget({} as unknown as EventTarget), false);
+
+  const decision = decideShortcutEvent(
+    keyEvent("n", { ctrlKey: true, target: insideDialog }),
+    defaultShortcutMap(),
+  );
+  assert.equal(decision.command, "newInvestigation");
+  assert.equal(decision.preventDefault, false);
+  assert.equal(decision.runCommand, false);
+});
 test("findConflict reports the command holding a combination", () => {
   const map = defaultShortcutMap();
   const candidate = { key: "n", ctrlOrMeta: true, shift: false, alt: false };
@@ -344,15 +366,15 @@ test("existing defaults stay unchanged", () => {
       shift: false,
       alt: false,
     },
-    togglePalette: {
-      command: "togglePalette",
+    toggleLeftPane: {
+      command: "toggleLeftPane",
       key: "b",
       ctrlOrMeta: true,
       shift: false,
       alt: false,
     },
-    toggleInspector: {
-      command: "toggleInspector",
+    toggleRightPane: {
+      command: "toggleRightPane",
       key: "i",
       ctrlOrMeta: true,
       shift: false,

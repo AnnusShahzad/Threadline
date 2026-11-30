@@ -235,6 +235,19 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return editable !== null && editable !== "false";
 }
 
+/** Duck-typed so the check works without a DOM. */
+export function isDialogTarget(target: EventTarget | null): boolean {
+  if (target === null || typeof target !== "object") {
+    return false;
+  }
+  const element = target as { closest?: (selector: string) => Element | null };
+  if (typeof element.closest !== "function") {
+    return false;
+  }
+  const dialog = element.closest('[role="dialog"]');
+  return dialog !== null && dialog !== undefined;
+}
+
 export type ShortcutEventDecision = {
   command: ShortcutCommand | null;
   preventDefault: boolean;
@@ -243,7 +256,8 @@ export type ShortcutEventDecision = {
 
 /**
  * Resolves a key event into app intent. Editable targets keep native text
- * editing, but browser-reserved chords must not open browser UI either.
+ * editing, open dialogs keep their own keys, and browser-reserved chords must
+ * not open browser UI either.
  */
 export function decideShortcutEvent(
   event: ShortcutKeyEvent,
@@ -253,7 +267,11 @@ export function decideShortcutEvent(
   if (command === null) {
     return { command: null, preventDefault: false, runCommand: false };
   }
-  if (!isEditableTarget(event.target ?? null)) {
+  const target = event.target ?? null;
+  if (isDialogTarget(target)) {
+    return { command, preventDefault: false, runCommand: false };
+  }
+  if (!isEditableTarget(target)) {
     return { command, preventDefault: true, runCommand: true };
   }
   const nativeTextChord =

@@ -36,6 +36,15 @@ function failureMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+/** Focus target for when the dialog closes: the opener, else the graph surface. */
+function focusAfterClose(opener: HTMLElement | null): void {
+  const target =
+    opener !== null && opener.isConnected
+      ? opener
+      : document.querySelector<HTMLElement>(".graph-canvas__surface");
+  target?.focus();
+}
+
 /**
  * Create or rename one entity.
  *
@@ -55,8 +64,20 @@ export function EntityEditorDialog({
   const [platform, setPlatform] = useState<UsernamePlatformSelection | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [opener] = useState<HTMLElement | null>(() => {
+    if (typeof document === "undefined") {
+      return null;
+    }
+    const active = document.activeElement;
+    return active instanceof HTMLElement && active !== document.body ? active : null;
+  });
 
   const showPlatform = target.mode === "create" && typeId === "username";
+
+  const close = (): void => {
+    focusAfterClose(opener);
+    onClose();
+  };
 
   const submit = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault();
@@ -83,6 +104,7 @@ export function EntityEditorDialog({
           setError("Adding the entity failed.");
           return;
         }
+        focusAfterClose(opener);
         onCreated(entity);
         return;
       }
@@ -91,6 +113,7 @@ export function EntityEditorDialog({
         setError("Renaming the entity failed.");
         return;
       }
+      focusAfterClose(opener);
       onRenamed?.(entity);
     } catch (cause) {
       setError(failureMessage(cause));
@@ -104,7 +127,7 @@ export function EntityEditorDialog({
   return (
     <Dialog
       title={title}
-      onClose={onClose}
+      onClose={close}
       banner={
         error === null ? null : (
           <p className="dialog__error" role="alert">
@@ -114,7 +137,7 @@ export function EntityEditorDialog({
       }
       footer={
         <>
-          <button type="button" className="button" onClick={onClose} disabled={saving}>
+          <button type="button" className="button" onClick={close} disabled={saving}>
             Cancel
           </button>
           <button type="submit" form="entity-editor-form" className="button" disabled={saving}>

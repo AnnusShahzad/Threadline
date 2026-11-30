@@ -111,12 +111,8 @@ class Username(EntityDefinition):
     label = "Username"
     category = "People"
     icon = "at-sign"
-    # Only present properties are validated, so profile_url stays optional
-    # while platform carries the stable platform id.
-    property_specs = (
-        PropertySpec(key="platform", label="Platform"),
-        PropertySpec(key="profile_url", label="Profile URL"),
-    )
+    # Username properties stay dynamic: sources report follower counts, verified
+    # names, and other facts the core cannot know in advance.
 
     def normalize(self, value: str) -> str:
         return value.strip()
