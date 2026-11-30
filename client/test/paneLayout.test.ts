@@ -53,7 +53,7 @@ test("clamp pulls above-max widths back to the max", () => {
 test("invalid JSON falls back to default widths", () => {
   assert.deepEqual(parsePaneWidths("{not json"), DEFAULT_PANE_WIDTHS);
   assert.deepEqual(parsePaneWidths("null"), DEFAULT_PANE_WIDTHS);
-  assert.deepEqual(readPaneWidths(fakeStorage({ "threadline.paneWidths.v1": "{not json" })), DEFAULT_PANE_WIDTHS);
+  assert.deepEqual(readPaneWidths(fakeStorage({ "threadline.paneWidths.v2": "{not json" })), DEFAULT_PANE_WIDTHS);
 });
 
 test("an invalid side falls back to default widths", () => {
@@ -77,7 +77,7 @@ test("written widths are clamped and stored under the pane width key", () => {
 
   writePaneWidths({ left: 900, right: 100 }, storage);
 
-  assert.equal(storage.items.get("threadline.paneWidths.v1"), '{"left":420,"right":280}');
+  assert.equal(storage.items.get("threadline.paneWidths.v2"), '{"left":420,"right":280}');
   assert.deepEqual(readPaneWidths(storage), { left: 420, right: 280 });
 });
 
@@ -90,7 +90,7 @@ test("the responsive fallback reaches the parser", () => {
 });
 
 test("a valid stored width wins over the responsive fallback", () => {
-  const storage = fakeStorage({ "threadline.paneWidths.v1": JSON.stringify({ left: 300 }) });
+  const storage = fakeStorage({ "threadline.paneWidths.v2": JSON.stringify({ left: 300 }) });
 
   assert.deepEqual(readPaneWidths(storage, { left: 240, right: 296 }), {
     left: 300,
@@ -98,8 +98,19 @@ test("a valid stored width wins over the responsive fallback", () => {
   });
 });
 
+test("a legacy v1 payload is ignored and the responsive width applies", () => {
+  const storage = fakeStorage({
+    "threadline.paneWidths.v1": JSON.stringify({ left: 264, right: 320 }),
+  });
+
+  assert.deepEqual(readPaneWidths(storage, { left: 240, right: 296 }), {
+    left: 240,
+    right: 296,
+  });
+});
+
 test("an invalid stored width falls back to the responsive width", () => {
-  const storage = fakeStorage({ "threadline.paneWidths.v1": JSON.stringify({ left: 900 }) });
+  const storage = fakeStorage({ "threadline.paneWidths.v2": JSON.stringify({ left: 900 }) });
 
   assert.deepEqual(readPaneWidths(storage, { left: 240, right: 296 }), {
     left: 240,

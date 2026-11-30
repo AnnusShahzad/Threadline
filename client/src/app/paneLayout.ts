@@ -21,7 +21,7 @@ export type PaneSectionState = Record<PaneSectionId, boolean>;
 /** `true` means the pane is visible. */
 export type PaneVisibility = Record<PaneSide, boolean>;
 
-export const PANE_WIDTHS_STORAGE_KEY = "threadline.paneWidths.v1";
+export const PANE_WIDTHS_STORAGE_KEY = "threadline.paneWidths.v2";
 export const PANE_SECTIONS_STORAGE_KEY = "threadline.paneSections.v1";
 export const PANE_VISIBILITY_STORAGE_KEY = "threadline.paneVisibility.v1";
 
