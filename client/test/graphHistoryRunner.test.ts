@@ -159,7 +159,8 @@ test("a failed history action asks for a graph refresh", () => {
   assert.ok(message.includes("edge write failed"), message);
 });
 
-test("entity create and rename invert through the api", async () => {  const { api, calls } = fakeApi();
+test("entity create and rename invert through the api", async () => {
+  const { api, calls } = fakeApi();
   const runner = new GraphHistoryRunner(api);
 
   await runner.apply(
@@ -208,4 +209,66 @@ test("edge create and delete invert through the api", async () => {
   assert.deepEqual(callArgs(calls, "addEdge"), [
     ["inv-1", { source_id: "ent-1", target_id: "ent-2", label: "linked", properties: {} }],
   ]);
+});
+
+test("a reset during a restore keeps the remapped entity id for later edges", async () => {
+  const secondEdge: Edge = {
+    id: "edge-old-2",
+    investigation_id: "inv-1",
+    source_id: "ent-1",
+    target_id: "ent-2",
+    label: "linked again",
+    properties: {},
+    transform: null,
+    created_at: "2026-01-01T00:00:00Z",
+  };
+  const edgeCalls: { source_id: string; target_id: string }[] = [];
+  let releaseFirstEdge: () => void = () => {};
+  const firstEdgePending = new Promise<void>((resolve) => {
+    releaseFirstEdge = resolve;
+  });
+  let markFirstEdgeStarted: () => void = () => {};
+  const firstEdgeStarted = new Promise<void>((resolve) => {
+    markFirstEdgeStarted = resolve;
+  });
+  let edgeSeq = 0;
+
+  const { api } = fakeApi({
+    async addEdge(_investigationId, body) {
+      edgeSeq += 1;
+      edgeCalls.push({ source_id: body.source_id, target_id: body.target_id });
+      if (edgeSeq === 1) {
+        markFirstEdgeStarted();
+        await firstEdgePending;
+      }
+      return {
+        id: `new-edge-${edgeSeq}`,
+        investigation_id: "inv-1",
+        source_id: body.source_id,
+        target_id: body.target_id,
+        label: body.label,
+        properties: body.properties ?? {},
+        transform: null,
+        created_at: "2026-01-01T00:00:00Z",
+      };
+    },
+  });
+  const runner = new GraphHistoryRunner(api);
+  const drafts = runner.captureDeletedEntity("ent-1", [incidentEdge, secondEdge]);
+  const entry: GraphHistoryEntry = {
+    kind: "entityDeleted",
+    entityId: "ent-1",
+    entity: entityDraft,
+    edges: drafts,
+  };
+
+  const run = runner.apply(entry, "undo", "inv-1");
+  await firstEdgeStarted;
+  runner.reset();
+  releaseFirstEdge();
+  await run;
+
+  assert.equal(edgeCalls.length, 2);
+  assert.equal(edgeCalls[1]?.source_id, "new-ent-1");
+  assert.equal(edgeCalls[1]?.target_id, "ent-2");
 });

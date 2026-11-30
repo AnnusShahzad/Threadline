@@ -52,18 +52,22 @@ function resolveId(remap: Map<string, string>, id: string): string {
  */
 export class GraphHistoryRunner {
   private readonly api: GraphHistoryApi;
-  private readonly remaps: IdRemaps = { entities: new Map(), edges: new Map() };
-  private readonly deletedEntityEdges = new Map<string, string[]>();
+  private remaps: IdRemaps = { entities: new Map(), edges: new Map() };
+  private deletedEntityEdges = new Map<string, string[]>();
 
   constructor(api: GraphHistoryApi) {
     this.api = api;
   }
 
-  /** Forget remaps and captured edges; the investigation changed. */
+  /**
+   * Forget remaps and captured edges; the investigation changed.
+   *
+   * The maps are replaced, not cleared, so a running restore keeps the
+   * mapping it started with.
+   */
   reset(): void {
-    this.remaps.entities.clear();
-    this.remaps.edges.clear();
-    this.deletedEntityEdges.clear();
+    this.remaps = { entities: new Map(), edges: new Map() };
+    this.deletedEntityEdges = new Map();
   }
 
   /**
@@ -97,25 +101,29 @@ export class GraphHistoryRunner {
     direction: "undo" | "redo",
     investigationId: string,
   ): Promise<GraphHistoryEntry> {
+    // Snapshot the mappings; a reset during this run swaps the runner maps
+    // and must not strip the ids this restore already resolved.
+    const remaps = this.remaps;
+    const deletedEntityEdges = this.deletedEntityEdges;
     const commands = direction === "undo" ? undoCommands(entry) : redoCommands(entry);
     let updated = entry;
     for (const command of commands) {
       switch (command.kind) {
         case "deleteEntity":
-          await this.api.deleteEntity(resolveId(this.remaps.entities, command.entityId));
+          await this.api.deleteEntity(resolveId(remaps.entities, command.entityId));
           if (direction === "redo" && updated.kind === "entityDeleted") {
             updated = { ...updated, restoredEntityId: undefined };
           }
           break;
         case "deleteEdge":
-          await this.api.deleteEdge(resolveId(this.remaps.edges, command.edgeId));
+          await this.api.deleteEdge(resolveId(remaps.edges, command.edgeId));
           if (direction === "redo" && updated.kind === "edgeDeleted") {
             updated = { ...updated, restoredEdgeId: undefined };
           }
           break;
         case "renameEntity":
           await this.api.renameEntity(
-            resolveId(this.remaps.entities, command.entityId),
+            resolveId(remaps.entities, command.entityId),
             command.value,
           );
           break;
@@ -126,8 +134,8 @@ export class GraphHistoryRunner {
             properties: command.entity.properties,
           });
           if (updated.kind === "entityCreated") {
-            this.remaps.entities.set(
-              resolveId(this.remaps.entities, updated.entityId),
+            remaps.entities.set(
+              resolveId(remaps.entities, updated.entityId),
               entity.id,
             );
             updated = { ...updated, entityId: entity.id };
@@ -136,13 +144,13 @@ export class GraphHistoryRunner {
         }
         case "createEdge": {
           const edge = await this.api.addEdge(investigationId, {
-            source_id: resolveId(this.remaps.entities, command.edge.source_id),
-            target_id: resolveId(this.remaps.entities, command.edge.target_id),
+            source_id: resolveId(remaps.entities, command.edge.source_id),
+            target_id: resolveId(remaps.entities, command.edge.target_id),
             label: command.edge.label,
             properties: command.edge.properties,
           });
           if (updated.kind === "edgeCreated") {
-            this.remaps.edges.set(resolveId(this.remaps.edges, updated.edgeId), edge.id);
+            remaps.edges.set(resolveId(remaps.edges, updated.edgeId), edge.id);
             updated = { ...updated, edgeId: edge.id };
           }
           break;
@@ -156,21 +164,21 @@ export class GraphHistoryRunner {
           if (updated.kind !== "entityDeleted") {
             break;
           }
-          this.remaps.entities.set(
-            resolveId(this.remaps.entities, updated.entityId),
+          remaps.entities.set(
+            resolveId(remaps.entities, updated.entityId),
             entity.id,
           );
-          const oldEdgeIds = this.deletedEntityEdges.get(updated.entityId) ?? [];
+          const oldEdgeIds = deletedEntityEdges.get(updated.entityId) ?? [];
           for (const [index, edge] of command.edges.entries()) {
             const restored = await this.api.addEdge(investigationId, {
-              source_id: resolveId(this.remaps.entities, edge.source_id),
-              target_id: resolveId(this.remaps.entities, edge.target_id),
+              source_id: resolveId(remaps.entities, edge.source_id),
+              target_id: resolveId(remaps.entities, edge.target_id),
               label: edge.label,
               properties: edge.properties,
             });
             const oldEdgeId = oldEdgeIds[index];
             if (oldEdgeId !== undefined) {
-              this.remaps.edges.set(resolveId(this.remaps.edges, oldEdgeId), restored.id);
+              remaps.edges.set(resolveId(remaps.edges, oldEdgeId), restored.id);
             }
           }
           updated = { ...updated, restoredEntityId: entity.id };
@@ -178,13 +186,13 @@ export class GraphHistoryRunner {
         }
         case "restoreEdge": {
           const edge = await this.api.addEdge(investigationId, {
-            source_id: resolveId(this.remaps.entities, command.edge.source_id),
-            target_id: resolveId(this.remaps.entities, command.edge.target_id),
+            source_id: resolveId(remaps.entities, command.edge.source_id),
+            target_id: resolveId(remaps.entities, command.edge.target_id),
             label: command.edge.label,
             properties: command.edge.properties,
           });
           if (updated.kind === "edgeDeleted") {
-            this.remaps.edges.set(resolveId(this.remaps.edges, updated.edgeId), edge.id);
+            remaps.edges.set(resolveId(remaps.edges, updated.edgeId), edge.id);
             updated = { ...updated, restoredEdgeId: edge.id };
           }
           break;
