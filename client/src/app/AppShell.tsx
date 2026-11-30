@@ -38,6 +38,7 @@ import { RunStatus } from "../panels/RunStatus";
 import { SettingsDialog } from "../panels/SettingsDialog";
 import { applicableTransforms, TransformMenu } from "../panels/TransformMenu";
 import {
+  ariaKeyShortcuts,
   formatBinding,
   useShortcutBindings,
   useShortcuts,
@@ -342,6 +343,18 @@ export function AppShell(): React.ReactElement {
       layoutGrid: () => commands.setLayout("grid"),
       layoutConcentric: () => commands.setLayout("concentric"),
       layoutBreadthfirst: () => commands.setLayout("breadthfirst"),
+      undo: () => {
+        if (state.history.running) {
+          return;
+        }
+        void commands.undo();
+      },
+      redo: () => {
+        if (state.history.running) {
+          return;
+        }
+        void commands.redo();
+      },
     }),
     [
       commands,
@@ -351,6 +364,7 @@ export function AppShell(): React.ReactElement {
       runTransforms,
       setPaneVisible,
       startLink,
+      state.history.running,
       togglePane,
     ],
   );
@@ -430,9 +444,26 @@ export function AppShell(): React.ReactElement {
         label: "Edit",
         items: [
           {
+            id: "edit.undo",
+            label: "Undo",
+            shortcutLabel: formatBinding(bindings.undo),
+            ariaKeyShortcuts: ariaKeyShortcuts(bindings.undo),
+            disabled: state.history.running || state.history.undo.length === 0,
+            onSelect: () => void commands.undo(),
+          },
+          {
+            id: "edit.redo",
+            label: "Redo",
+            shortcutLabel: formatBinding(bindings.redo),
+            ariaKeyShortcuts: ariaKeyShortcuts(bindings.redo),
+            disabled: state.history.running || state.history.redo.length === 0,
+            onSelect: () => void commands.redo(),
+          },
+          {
             id: "edit.addEntity",
             label: "Add entity",
             shortcutLabel: formatBinding(bindings.addEntity),
+            separatorBefore: true,
             onSelect: () => setPaneVisible("left", true),
           },
           {
@@ -607,6 +638,7 @@ export function AppShell(): React.ReactElement {
       setPaneVisible,
       startLink,
       state.activeInvestigationId,
+      state.history,
       state.layout,
       state.panels.logs,
       state.plugins.length,
