@@ -14,7 +14,6 @@ export {
   matchBinding,
   matchCommand,
   normalizeKey,
-  shouldIgnoreShortcutEvent,
 } from "./keys";
 export type { ShortcutCombination } from "./keys";
 export {

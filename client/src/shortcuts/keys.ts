@@ -235,14 +235,6 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return editable !== null && editable !== "false";
 }
 
-/** Typing must not trigger commands; Escape stays available everywhere. */
-export function shouldIgnoreShortcutEvent(event: ShortcutKeyEvent): boolean {
-  if (normalizeKey(event.key, event.code) === "escape") {
-    return false;
-  }
-  return isEditableTarget(event.target ?? null);
-}
-
 export type ShortcutEventDecision = {
   command: ShortcutCommand | null;
   preventDefault: boolean;
@@ -264,12 +256,11 @@ export function decideShortcutEvent(
   if (!isEditableTarget(event.target ?? null)) {
     return { command, preventDefault: true, runCommand: true };
   }
-  const nativeUndo =
+  const nativeTextChord =
     (event.ctrlKey || event.metaKey) &&
-    !event.shiftKey &&
     !event.altKey &&
     normalizeKey(event.key, event.code) === "z";
-  if (nativeUndo) {
+  if (nativeTextChord) {
     return { command, preventDefault: false, runCommand: false };
   }
   const binding = bindings[command];

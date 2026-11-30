@@ -16,7 +16,6 @@ import {
   isEditableTarget,
   matchCommand,
   normalizeKey,
-  shouldIgnoreShortcutEvent,
 } from "../src/shortcuts/keys.ts";
 import {
   SHORTCUT_STORAGE_KEY,
@@ -180,13 +179,6 @@ test("editable targets are ignored while typing", () => {
     true,
   );
   assert.equal(isEditableTarget({ tagName: "DIV" } as unknown as EventTarget), false);
-});
-
-test("shortcut events skip typing targets but keep Escape", () => {
-  const input = { tagName: "INPUT" } as unknown as EventTarget;
-  assert.equal(shouldIgnoreShortcutEvent(keyEvent("n", { ctrlKey: true, target: input })), true);
-  assert.equal(shouldIgnoreShortcutEvent(keyEvent("Escape", { target: input })), false);
-  assert.equal(shouldIgnoreShortcutEvent(keyEvent("n", { ctrlKey: true })), false);
 });
 
 test("findConflict reports the command holding a combination", () => {
@@ -431,6 +423,15 @@ test("editable targets block browser-reserved chords", () => {
   const decision = decideShortcutEvent(editableEvent("n", { ctrlKey: true }), defaultShortcutMap());
   assert.equal(decision.command, "newInvestigation");
   assert.equal(decision.preventDefault, true);
+  assert.equal(decision.runCommand, false);
+});
+
+test("editable targets keep native redo when undo is rebound to it", () => {
+  const map = defaultShortcutMap();
+  map.undo = { command: "undo", key: "z", ctrlOrMeta: true, shift: true, alt: false };
+  const decision = decideShortcutEvent(editableEvent("z", { ctrlKey: true, shiftKey: true }), map);
+  assert.equal(decision.command, "undo");
+  assert.equal(decision.preventDefault, false);
   assert.equal(decision.runCommand, false);
 });
 
