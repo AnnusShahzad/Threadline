@@ -13,8 +13,6 @@ import sys
 from collections.abc import Mapping
 from typing import Any
 
-from transforms import ENTITIES, TRANSFORMS
-
 from threadline_sdk import (
     EdgeDraft,
     EntityDraft,
@@ -25,6 +23,7 @@ from threadline_sdk import (
     TransformRequest,
     TransformResult,
 )
+from transforms import ENTITIES, TRANSFORMS
 
 PLUGIN = PluginDefinition(
     plugin_id="shodan",
