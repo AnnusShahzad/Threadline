@@ -1,7 +1,7 @@
 # Threadline
 
 An open-source, Maltego-style link-analysis framework for OSINT investigations. Start from one
-entity — a domain, IP address, email or username — run transforms on it, and explore the graph
+entity (a domain, IP address, email or username), run transforms on it, and explore the graph
 that comes back.
 
 Maltego popularised this workflow but is proprietary and built around a closed transform
@@ -34,12 +34,18 @@ The client is served from `client/dist`, which is a build artifact:
 
 While working on the client, `npm run dev` serves it on port 5173 and proxies `/api` to the
 backend. Backend checks are `uv run pytest`, `uv run ruff check .` and `uv run mypy src`.
+[docs/running.md](docs/running.md) covers setup and troubleshooting;
+[docs/contributing.md](docs/contributing.md) lists the checks a change must pass.
 
 ## What the MVP covers
 
 - Typed entities and edges in SQLite, with Maltego-style type names where practical.
 - A desktop-style client: full menu bar, compact icon toolbar, graph canvas, inspector, status
   bar, and a logs drawer. Every node shows one icon above its value.
+- Analyst graph edits with undo and redo, plus manual links between findings that stay
+  separate from transform results.
+- A workspace that adapts: rebindable keyboard shortcuts, resizable and collapsible panes, and
+  a palette row dragged straight onto the canvas.
 - Drop-folder plugins discovered from a local `plugins/` folder, each a manifest plus an
   executable that speaks JSON over stdin and stdout.
 - An isolated runner with timeouts, concurrency limits, per-source rate limiting, and strict
@@ -53,7 +59,7 @@ backend. Backend checks are `uv run pytest`, `uv run ruff check .` and `uv run m
 ## Using Threadline
 
 1. Create an investigation: a graph plus the metadata describing it, stored on your machine.
-2. Add the entity you already know — a domain, IP address, email or username.
+2. Add the entity you already know: a domain, IP address, email or username.
 3. Run a transform on it. The context menu offers the transforms that accept that entity type;
    those needing an API key stay disabled until the key is set in Settings.
 4. Read the graph. New entities land beside the seed, joined by edges that name the relation
@@ -62,7 +68,9 @@ backend. Backend checks are `uv run pytest`, `uv run ruff check .` and `uv run m
 5. Pivot. Any result can be transformed in turn, which is how one domain becomes subdomains,
    addresses, DNS records, and a registration record.
 6. Inspect or prune. Select a node to see its properties and where they came from; delete an
-   expansion you do not want without disturbing the rest of the graph.
+   expansion you do not want without disturbing the rest of the graph. Analyst edits (adding,
+   renaming, and deleting entities and links) are undoable, and a link you draw by hand is
+   recorded as manual rather than as a transform finding.
 
 ## Architecture
 
@@ -78,7 +86,8 @@ third-party service:
 
 Transform execution is a subprocess boundary: one request arrives as JSON on stdin, one result
 object leaves on stdout. Only JSON crosses it, so the format stays language-agnostic even though
-Python is the only implementation shipped this milestone.
+Python is the only implementation shipped this milestone. [docs/api.md](docs/api.md) lists the
+HTTP surface and [docs/client.md](docs/client.md) describes the client.
 
 A plugin is a folder:
 
@@ -99,9 +108,10 @@ with a manifest naming the plugin and its executable:
 }
 ```
 
-Plugin authors subclass `EntityDefinition`, `Transform`, and `PluginDefinition` from the
-`threadline_sdk` package. [docs/plugin-development.md](docs/plugin-development.md) has the
-complete drop-folder example.
+Plugin authors subclass `EntityDefinition` and `Transform` from the `threadline_sdk` package
+and assemble them in a `PluginDefinition`.
+[docs/plugin-development.md](docs/plugin-development.md) has the complete drop-folder
+example.
 
 ## Starter transforms
 
@@ -125,6 +135,9 @@ Runtime dependencies for the plugin sources are `dnspython` and `httpx`.
 - All network listeners bind to `127.0.0.1`. There is no authentication in the local MVP.
 - Plugins run without a shell, under timeouts and output limits, and their results are validated
   before anything reaches the database.
+
+[docs/security-analysis.md](docs/security-analysis.md) maps these limits onto concrete
+investigation use cases.
 
 ## Not in this milestone
 

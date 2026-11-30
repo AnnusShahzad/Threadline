@@ -1,164 +1,144 @@
 # Threadline architecture
 
-Threadline is one local application in four parts: a storage layer over SQLite, a
-transform engine that runs plugins as child processes, a FastAPI backend, and a
-React client. Every part runs on the investigator's machine, and every part talks
-to the others through narrow, explicit contracts.
+## What Threadline is
+
+Threadline is a local OSINT link-analysis application. It stores typed entities and relationships in SQLite, runs source-specific transforms, and shows the result as an interactive Cytoscape.js graph. One analyst uses one investigation at a time on one computer. The backend, client, database, credential store, and plugin processes all run on that computer.
+
+## Main parts
+
+| Part | Job |
+| --- | --- |
+| React client | Shows investigations, the graph, inspectors, run status, plugins, and settings. |
+| FastAPI API and services | Checks requests, manages investigations, starts transforms, and returns results. |
+| SQLite | Stores investigations, entities, edges, transform runs, and observations. |
+| Transform runner | Starts plugin processes, applies limits, checks output, and returns valid results. |
+| Plugins | Query one source and return candidate entities and edges as JSON. |
+| Credential store | Keeps API keys in the operating system service, outside SQLite and the graph. |
+
+The backend never imports plugin code. Plugins use the public `threadline_sdk` package. This keeps each plugin from reading or changing application memory. The client stores only view state. SQLite owns durable findings and provenance.
+
+API routers handle HTTP details. Services own use-case checks and run lifecycles. Repositories own SQL and transaction boundaries. The runner owns process limits and output checks. Each part has one reason to change.
+
+## System context
 
 ```mermaid
-flowchart LR
-    subgraph Client["Client (React + Cytoscape.js)"]
-        UI[Menus, toolbar, panels]
-        GRAPH[Graph canvas]
-    end
-    subgraph Backend["Backend (FastAPI, asyncio)"]
-        API[HTTP API]
-        REG[Plugin registry]
-        RUN[Transform runner]
-        SVC[Graph and run services]
-    end
-    subgraph Storage["Storage (SQLite, WAL)"]
-        DB[(investigations, entities, edges, runs, observations)]
-    end
-    subgraph Plugins["Plugin folders (drop-in)"]
-        P1[infrastructure]
-        P2[shodan]
-    end
-    subgraph OS["Operating system"]
-        KEY[Credential store]
-    end
-    UI --> API
-    GRAPH --> API
-    API --> SVC
-    API --> REG
-    SVC --> RUN
-    RUN -->|stdin JSON / stdout JSON| P1
-    RUN -->|stdin JSON / stdout JSON| P2
-    SVC --> DB
-    RUN --> KEY
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "16px", "background": "#ffffff"}}}%%
+flowchart TB
+    Client["React client"]
+    API["FastAPI API and services"]
+    Database[("SQLite")]
+    Runner["Transform runner"]
+    Plugin["Plugin process"]
+    Sources["External OSINT sources"]
+    Keyring[("Operating system credential store")]
+
+    Client -->|"HTTP/JSON on 127.0.0.1"| API
+    API -->|"reads and writes"| Database
+    API -->|"reads declared settings"| Keyring
+    API -->|"queues runs with settings"| Runner
+    Runner <-->|"request out / result in"| Plugin
+    Plugin <-->|"request out / response in"| Sources
 ```
 
-## Boundaries
+The client talks to the API over loopback HTTP. The API and services read and write SQLite. The service reads the declared settings of a transform from the credential store and hands them to the runner, which injects them into the plugin environment as `THREADLINE_SETTING_<KEY>` variables. The plugin talks to its public source. Threadline does not store investigation data with a third-party service.
 
-| Part | Owns | Never does |
-| --- | --- | --- |
-| Storage | Rows, transactions, identity | Source calls, HTTP shapes |
-| Services | Use-case transactions and lifecycle | SQL strings, plugin imports |
-| Plugin registry | Metadata of discovered folders | Import plugin code |
-| Transform runner | Process limits, rate limits, output validation | Decide what a source means |
-| Plugin | One source, one bounded answer | Write to the database, log secrets |
-| Client | Graph rendering and interaction | Persist findings itself |
+## How a transform runs
 
-Two rules keep the boundaries real. Core never imports plugin code, so a plugin
-cannot reach into application state. A plugin never imports core, so it cannot
-depend on internal helpers that change between releases. The only shared surface
-is `threadline_sdk`, which holds value objects and abstract bases.
-
-## Request and transform sequence
+1. The client posts an investigation, entity, and transform ID to the API.
+2. The service checks that the transform exists, the entity belongs to the investigation, the entity type fits, and required settings exist.
+3. The service inserts a queued run and returns its run ID to the API.
+4. The API returns HTTP 202 with the run ID to the client.
+5. The runner starts the plugin process, writes one request JSON object to stdin, and reads one result JSON object from stdout.
+6. The runner checks refs, types, properties, limits, and secrets. It sends the validated result to the service.
+7. The service rechecks the run and investigation, then writes entities, edges, and observations in one transaction. It marks the run succeeded or failed. The client polls the run until it reaches a final state.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "16px", "background": "#ffffff"}}}%%
 sequenceDiagram
     participant C as Client
-    participant A as Backend API
-    participant S as Transform service
+    participant A as API
+    participant S as Service
     participant R as Runner
-    participant P as Plugin process
+    participant P as Plugin
     participant D as SQLite
 
-    C->>A: POST /api/transform-runs (investigation, entity, transform)
-    A->>S: start_run
-    S->>S: validate transform, entity type, required settings
-    S->>D: insert queued run
-    S-->>A: 202 + run id
-    A-->>C: run id
-    S->>R: run(transform_id, entity snapshot, settings)
-    R->>R: acquire per-source rate limit slot
-    R->>P: spawn plugin, send request JSON on stdin
-    P->>P: call source, build entities and edges
-    P-->>R: one result JSON object on stdout
-    R->>R: validate refs, types, properties, limits
-    R-->>S: TransformResult
-    S->>D: one transaction: upsert graph, write observations
-    S->>D: after commit, mark run succeeded
-    C->>A: poll run state
-    A-->>C: succeeded or failed with counts
+    C->>A: POST transform run
+    A->>S: Validate and queue
+    S->>D: Insert queued run
+    S-->>A: Return run id
+    A-->>C: HTTP 202 and run id
+    S->>R: Execute transform
+    R->>P: Request JSON
+    P-->>R: Result JSON
+    R-->>S: Validated result
+    S->>D: Commit one transaction
+    C->>A: GET run status
+    A-->>C: Run status
 ```
 
-The run is asynchronous. The client receives a run id immediately and polls for
-the terminal state, so a browser disconnect never cancels a run.
+The run continues in the background after the API returns. A browser disconnect does not stop it. The client polls every 500 ms for up to 120 seconds. If the client changes investigations, old graph responses cannot replace the current graph.
 
-## Transactions and atomicity
+## Data and provenance
 
-A transform result becomes graph data in exactly one transaction. The service
-upserts canonical entities and edges and writes the run observations in the same
-transaction, so graph rows and observations always agree. The run's success
-status is updated after that transaction commits. If any step inside the
-transaction fails, it rolls back and the run is marked failed. A failed,
-timed-out, oversized, or malformed transform therefore writes nothing at all.
+SQLite keeps the current graph and the history of each run. Canonical entity identity is `(investigation, type, value)`. Canonical edge identity is `(investigation, source, target, label)`. A repeated transform reuses matching rows instead of copying them.
 
-Canonical identity is `(investigation, type, value)` for entities and
-`(source, target, label)` for edges. Re-running the same transform on the same
-node reuses the existing node and adds a new observation instead of duplicating
-the node.
+An observation stores the properties one source reported for one entity or edge during one run. Run rows store the plugin, version, transform, status, timestamps, error code, message, and a bounded log. This lets the inspector show where a fact came from and lets the client show earlier runs. Relations and provenance stay separate. An edge names the relationship between two nodes. An observation records what a source said about that node or edge.
 
-## Plugin process boundary
+The service persists a transform result in one transaction. The transaction upserts entities and edges and writes their observations. If any write fails, SQLite rolls back the whole transaction. A failed, timed-out, oversized, or malformed transform commits nothing to the graph.
 
-A plugin is a folder with a `plugin.json` manifest and an executable. Discovery
-runs `plugin.py --describe` in that folder, reads one metadata object, and
-validates it. Execution sends one request object on stdin and reads one result
-object from stdout.
+SQLite runs in WAL mode with foreign keys and a busy timeout. One `aiosqlite` connection serves the process. A shared lock serializes reads and write transactions. Numbered SQL migrations update the schema and record `PRAGMA user_version`.
 
-```mermaid
-flowchart TD
-    A[manifest plugin.json] --> B[spawn: plugin.py --describe]
-    B --> C{one JSON object?}
-    C -- no --> D[folder disabled with reason]
-    C -- yes --> E[validate ids, types, settings, timeout]
-    E --> F[registry indexes plugin, entities, transforms]
-    F --> G[analyst starts a run]
-    G --> H[spawn: plugin.py --run]
-    H --> I[request JSON on stdin]
-    I --> J[one result JSON object on stdout]
-    J --> K{valid?}
-    K -- no --> L[run failed, nothing written]
-    K -- yes --> M[one transaction commits the graph]
-```
+## Plugin boundary
 
-The runner owns process limits: four concurrent runs, a 30 second ceiling, one
-MiB of stdout, 500 entities, and 2000 edges. The plugin owns only its source.
-Output that breaks a limit kills the child before anything is committed.
+A plugin is a local folder under `plugins/`. It contains `plugin.json` and an executable.
+Discovery runs the manifest command with `--describe` appended. A run starts the command as
+the manifest declares it, writes one request JSON object carrying the transform id to stdin,
+and reads one result JSON object from stdout, so the executable must accept a bare
+invocation. The subprocess boundary keeps plugin failures out of application memory.
 
-## Provenance
+The runner starts plugins without a shell. It applies these current limits:
 
-Each run stores the plugin, version, transform, timestamps, status, and a
-bounded log. Each observation stores the properties a source reported for one
-entity or edge during that run. Observations stay separate from canonical rows,
-so an analyst can see what changed between two pivots and when the same fact
-arrived from two different sources.
+- 30 seconds maximum per run.
+- 4 concurrent runs across all plugins.
+- 1 MiB maximum stdout.
+- 64 KiB captured stderr.
+- 500 entities per result.
+- 2,000 edges per result.
 
-## Secrets
+The runner rejects unknown JSON keys, invalid refs, unknown types, invalid properties, non-finite numbers, and exposed secrets.
 
-API keys never enter the database, the API responses, the logs, or the graph.
-The backend stores them in the operating system credential store and injects
-only the values a transform declares, as `THREADLINE_SETTING_<KEY>` environment
-variables in the child process. The runner removes those variables from captured
-output before the text is stored. A plugin that misuses a key can still leak it
-into its own stderr, so plugins must never echo a setting value.
+| Boundary | Rule | Failure result |
+| --- | --- | --- |
+| Plugin process | Runs in a child process and exchanges JSON only. | A source error marks the run failed. |
+| Runner | Enforces time, output, ref, type, property, and secret checks. | Timeout or bad output writes nothing. |
+| Service and SQLite | Write graph rows and observations in one transaction. | A write failure rolls back the transaction. |
+| Credential store | Hands declared values to the runner, which injects them into the child environment. | Exposed secret values reject the result. |
 
-## Scale
+Plugin folders are trusted local code. They run with the analyst's permissions. The runner limits damage from broken plugins, but it does not sandbox hostile code.
 
-The target is one investigation with 3,000 entities and 6,000 edges on one
-workstation. The graph load is two bounded queries plus observations, and the
-client patches the canvas incrementally rather than rebuilding it. Client-side
-filtering and three layouts keep a large graph navigable. Work above a few
-thousand nodes is out of scope; the backend does not page the graph and the
-client does not virtualise it.
+Threadline currently ships 6 transforms in 2 plugins. The `infrastructure` plugin has 5 keyless transforms for certificate transparency, DNS, reverse DNS, and RDAP. The `shodan` plugin has 1 keyed transform for IP services. A keyed transform stays unavailable until its API key exists in the credential store.
 
-## Future seams
+## Client and local storage
 
-- One documented GraphML dialect for import and export, mapped onto the same
-  entity model.
-- A public registry and transform distribution, behind the same metadata
-  contract this document already describes.
-- Runtime entity-schema editing, once the built-in types stop changing.
-- Multi-user collaboration, which needs its own threat model and storage design.
+The React client keeps investigation selection, graph data, selection, filters, panels, layout, run state, and logs in one reducer, plus the undo and redo stacks of analyst graph edits. Cytoscape.js owns graph rendering. The graph adapter applies snapshots incrementally, so it adds, updates, or removes only changed nodes and edges. [docs/client.md](client.md) describes the client in detail.
+
+The backend serves the built client and API from one local process. Development uses Vite on port 5173 with API proxying to port 8000. The production path serves `client/dist` from FastAPI. The application creates `data/` and `plugins/` at startup. SQLite lives in `data/threadline.db`. API keys live in the operating system credential store.
+
+The MVP has no authentication or multi-user support. Every listener must bind to `127.0.0.1`. The target is smooth use with a few thousand nodes and edges. The client does not page or virtualize the graph.
+
+## Build and run
+
+See [docs/running.md](running.md) for setup, build, startup, checks, and plugin commands.
+[docs/api.md](api.md) lists the HTTP surface, and
+[docs/contributing.md](contributing.md) lists the checks a change must pass.
+
+## Limits and extension points
+
+- Target a few thousand nodes, not tens of thousands.
+- Add a source as a local plugin folder with a manifest and JSON protocol.
+- Add entity types and settings through plugin metadata.
+- Add schema fields through numbered SQLite migrations.
+- Keep Python as the only transform SDK in this release.
+- Do not add a remote registry, remote transform server, or remote plugin distribution.
+- Do not add multi-user access, authentication, or shared investigations yet.
+- Add GraphML or MTGX import and export later without changing the entity model.

@@ -35,6 +35,32 @@ The plugin id must match `^[a-z][a-z0-9_.-]{1,63}$` and the version must be a
 semantic version. The command runs without a shell, so it must be an argument
 array.
 
+## What discovery checks
+
+Discovery runs `plugin.json` and `--describe` through the same validation, so a
+folder that breaks a rule appears in the plugin list with `enabled` false and a
+`reason` instead of failing the server. The rules:
+
+- `{python}` resolves to the interpreter Threadline itself runs, and a command
+  entry that names a shell (`sh`, `bash`, `cmd`, `powershell`, and the rest) is
+  rejected.
+- Entity `type_id`, `transform_id`, and `source_id` must match the same
+  identifier pattern as the plugin id.
+- Each entity `icon` must be a Lucide icon name: `^[a-z][a-z0-9-]*$`.
+- Each `timeout_seconds` must be an integer between 1 and 30.
+- Each property `data_type` must be one of `string`, `integer`, `number`, or
+  `boolean`.
+- Each setting `key` must start with a letter and hold letters, digits, and
+  underscores, and a transform may only reference settings the plugin declares.
+- A plugin that registers an entity type or transform id the core or another
+  plugin already owns is disabled, and so is every copy of a duplicated plugin
+  id.
+- A transform whose input or output type is not a built-in type and not a type
+  an enabled plugin contributes disables the plugin.
+- The SDK rejects blank or duplicated identifiers, two declarations of the same
+  setting key that disagree, and a `timeout_seconds` that is not a positive
+  integer, at metadata time.
+
 ## The complete example
 
 This plugin adds one entity type and one transform that reads a public source.
@@ -211,7 +237,7 @@ def one_line(text: str) -> str:
 
     collapsed = " ".join(text.split())
     if len(collapsed) > MAX_ERROR_CHARS:
-        collapsed = collapsed[: MAX_ERROR_CHARS - 1] + "…"
+        collapsed = collapsed[: MAX_ERROR_CHARS - 1] + "..."
     return collapsed
 
 
@@ -323,6 +349,10 @@ stdout:
 ```json
 {"transform_id": "host_to_banners", "entity": {"ref": "input", "type_id": "domain", "value": "example.com", "properties": {}}}
 ```
+
+Threadline itself starts the manifest command with no extra argument, so the
+dispatcher must treat a bare invocation exactly like `--run` and read the
+transform id from the envelope.
 
 The transform id arrives in the request envelope. A plugin that exposes exactly
 one transform may also be invoked without one, and the transform id may be passed
@@ -447,21 +477,23 @@ outside the plugin folder.
 `--describe` needs no network and no credentials, so it is the fastest check:
 
 ```bash
-python plugins/my_source/plugin.py --describe
-python -m compileall plugins
+uv run python plugins/my_source/plugin.py --describe
+uv run python -m compileall plugins
 ```
 
 To exercise a transform, feed it a request object on stdin:
 
 ```bash
 echo '{"transform_id": "host_to_banners", "entity": {"ref": "input", "type_id": "domain", "value": "example.com", "properties": {}}}' \
-  | python plugins/my_source/plugin.py --run
+  | uv run python plugins/my_source/plugin.py --run
 ```
 
 A source that needs a key also needs the environment variable the runner would
-inject:
+inject. The assignment has to cover the plugin command, not just the `echo`
+that feeds it, so write the request to a file first:
 
 ```bash
-THREADLINE_SETTING_API_KEY=... echo '{"transform_id": "host_to_banners", "entity": {...}}' \
-  | python plugins/my_source/plugin.py --run
+echo '{"transform_id": "host_to_banners", "entity": {"ref": "input", "type_id": "domain", "value": "example.com", "properties": {}}}' > request.json
+THREADLINE_SETTING_API_KEY='your-key' \
+  uv run python plugins/my_source/plugin.py --run < request.json
 ```

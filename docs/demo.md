@@ -14,6 +14,9 @@ the steps and compare against your own results.
 - The project dependencies installed with `uv sync`.
 - A browser, for the client.
 
+[docs/running.md](running.md) covers the same setup, build, and startup in more
+detail.
+
 The plugin sources call `dnspython` and `httpx` at runtime, so both must be
 declared as runtime dependencies of the project. With them declared, one
 command installs everything the plugins need:
@@ -109,12 +112,14 @@ terminal:
 
 ```bash
 echo '{"transform_id": "domain_to_dns_records", "entity": {"ref": "input", "type_id": "domain", "value": "example.com", "properties": {}}}' \
-  | python plugins/infrastructure/plugin.py --run
+  | uv run python plugins/infrastructure/plugin.py --run
 ```
 
 The output is one JSON object with an `entities` array and an `edges` array.
-Swap the transform id to run the other transforms. The Shodan transform also
-needs `THREADLINE_SETTING_API_KEY` set in the environment.
+Swap the transform id to run the other transforms. `uv run` matters here: the
+plugin imports `threadline_sdk`, which is installed in the project environment.
+The Shodan transform also needs `THREADLINE_SETTING_API_KEY` set in the
+environment.
 
 ## Source variability
 
