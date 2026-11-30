@@ -11,9 +11,12 @@ import {
 import * as api from "../api/client";
 import { ApiError } from "../api/client";
 import type {
+  Edge,
+  Entity,
   EntityType,
   GraphSnapshot,
   Investigation,
+  JsonProperties,
   PluginDescriptor,
   TransformRun,
 } from "../api/types";
@@ -25,6 +28,11 @@ import {
   type LogEntry,
 } from "./appState";
 import { GraphRequestGate } from "./graphRequest";
+import {
+  redoCommands,
+  undoCommands,
+  type GraphHistoryEntry,
+} from "./graphHistory";
 
 const RUN_POLL_TIMEOUT_MS = 120_000;
 const RUN_POLL_INTERVAL_MS = 500;
@@ -38,10 +46,18 @@ export type AppCommands = {
   deleteInvestigation(id: string): Promise<void>;
   openInvestigation(id: string): Promise<void>;
   refreshGraph(): Promise<void>;
-  addEntity(typeId: string, value: string): Promise<void>;
+  addEntity(typeId: string, value: string, properties?: JsonProperties): Promise<Entity | undefined>;
+  renameEntity(entityId: string, value: string): Promise<Entity | undefined>;
   deleteEntity(entityId: string): Promise<void>;
-  addEdge(sourceId: string, targetId: string, label: string): Promise<void>;
+  addEdge(
+    sourceId: string,
+    targetId: string,
+    label: string,
+    properties?: JsonProperties,
+  ): Promise<Edge | undefined>;
   deleteEdge(edgeId: string): Promise<void>;
+  undo(): Promise<void>;
+  redo(): Promise<void>;
   loadPlugins(): Promise<void>;
   refreshPlugins(): Promise<void>;
   refreshSettings(): Promise<void>;
@@ -63,11 +79,129 @@ type AppContextValue = {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+/** Server ids of restored rows, keyed by the id the history still names. */
+type IdRemaps = {
+  entities: Map<string, string>;
+  edges: Map<string, string>;
+};
+
+/** Follow a remap chain to the id the server knows now. */
+function resolveId(remap: Map<string, string>, id: string): string {
+  let current = id;
+  const seen = new Set<string>();
+  while (remap.has(current) && !seen.has(current)) {
+    seen.add(current);
+    current = remap.get(current) as string;
+  }
+  return current;
+}
+
+/** Run one history entry against the API and return its updated form. */
+async function applyHistoryEntry(
+  entry: GraphHistoryEntry,
+  direction: "undo" | "redo",
+  investigationId: string,
+  remaps: IdRemaps,
+  deletedEntityEdges: Map<string, string[]>,
+): Promise<GraphHistoryEntry> {
+  const commands = direction === "undo" ? undoCommands(entry) : redoCommands(entry);
+  let updated = entry;
+  for (const command of commands) {
+    switch (command.kind) {
+      case "deleteEntity":
+        await api.deleteEntity(resolveId(remaps.entities, command.entityId));
+        if (direction === "redo" && updated.kind === "entityDeleted") {
+          updated = { ...updated, restoredEntityId: undefined };
+        }
+        break;
+      case "deleteEdge":
+        await api.deleteEdge(resolveId(remaps.edges, command.edgeId));
+        if (direction === "redo" && updated.kind === "edgeDeleted") {
+          updated = { ...updated, restoredEdgeId: undefined };
+        }
+        break;
+      case "renameEntity":
+        await api.renameEntity(resolveId(remaps.entities, command.entityId), command.value);
+        break;
+      case "createEntity": {
+        const entity = await api.addEntity(investigationId, {
+          type: command.entity.type,
+          value: command.entity.value,
+          properties: command.entity.properties,
+        });
+        if (updated.kind === "entityCreated") {
+          remaps.entities.set(resolveId(remaps.entities, updated.entityId), entity.id);
+          updated = { ...updated, entityId: entity.id };
+        }
+        break;
+      }
+      case "createEdge": {
+        const edge = await api.addEdge(investigationId, {
+          source_id: resolveId(remaps.entities, command.edge.source_id),
+          target_id: resolveId(remaps.entities, command.edge.target_id),
+          label: command.edge.label,
+          properties: command.edge.properties,
+        });
+        if (updated.kind === "edgeCreated") {
+          remaps.edges.set(resolveId(remaps.edges, updated.edgeId), edge.id);
+          updated = { ...updated, edgeId: edge.id };
+        }
+        break;
+      }
+      case "restoreEntity": {
+        const entity = await api.addEntity(investigationId, {
+          type: command.entity.type,
+          value: command.entity.value,
+          properties: command.entity.properties,
+        });
+        if (updated.kind !== "entityDeleted") {
+          break;
+        }
+        remaps.entities.set(resolveId(remaps.entities, updated.entityId), entity.id);
+        const oldEdgeIds = deletedEntityEdges.get(updated.entityId) ?? [];
+        for (const [index, edge] of command.edges.entries()) {
+          const restored = await api.addEdge(investigationId, {
+            source_id: resolveId(remaps.entities, edge.source_id),
+            target_id: resolveId(remaps.entities, edge.target_id),
+            label: edge.label,
+            properties: edge.properties,
+          });
+          const oldEdgeId = oldEdgeIds[index];
+          if (oldEdgeId !== undefined) {
+            remaps.edges.set(resolveId(remaps.edges, oldEdgeId), restored.id);
+          }
+        }
+        updated = { ...updated, restoredEntityId: entity.id };
+        break;
+      }
+      case "restoreEdge": {
+        const edge = await api.addEdge(investigationId, {
+          source_id: resolveId(remaps.entities, command.edge.source_id),
+          target_id: resolveId(remaps.entities, command.edge.target_id),
+          label: command.edge.label,
+          properties: command.edge.properties,
+        });
+        if (updated.kind === "edgeDeleted") {
+          remaps.edges.set(resolveId(remaps.edges, updated.edgeId), edge.id);
+          updated = { ...updated, restoredEdgeId: edge.id };
+        }
+        break;
+      }
+    }
+  }
+  return updated;
+}
+
 export function AppProvider({ children }: { children: ReactNode }): ReactNode {
   const [state, dispatch] = useReducer(appReducer, initialState);
   const stateRef = useRef(state);
   const graphRequests = useRef(new GraphRequestGate());
   const investigationEpoch = useRef(0);
+  const historyRunningRef = useRef(false);
+  const historyEpochRef = useRef(0);
+  const historyRemapsRef = useRef<IdRemaps>({ entities: new Map(), edges: new Map() });
+  const deletedEntityEdgesRef = useRef(new Map<string, string[]>());
+  const pendingHistoryRef = useRef<GraphHistoryEntry[]>([]);
   stateRef.current = state;
 
   const log = useCallback((entry: Omit<LogEntry, "id" | "at">) => {
@@ -81,6 +215,22 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
     },
     [log],
   );
+
+  /** Record one mutation; a running history action owns the stacks until it ends. */
+  const recordHistory = useCallback((entry: GraphHistoryEntry) => {
+    if (historyRunningRef.current) {
+      pendingHistoryRef.current.push(entry);
+      return;
+    }
+    dispatch({ kind: "history/push", entry });
+  }, []);
+
+  /** Flush edits that landed while a history action ran. */
+  const flushPendingHistory = useCallback(() => {
+    for (const entry of pendingHistoryRef.current.splice(0)) {
+      dispatch({ kind: "history/push", entry });
+    }
+  }, []);
 
   const refreshHealth = useCallback(async () => {
     try {
@@ -128,7 +278,12 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
   const openInvestigation = useCallback(
     async (id: string) => {
       investigationEpoch.current += 1;
+      historyEpochRef.current += 1;
       graphRequests.current.activate(id);
+      historyRemapsRef.current = { entities: new Map(), edges: new Map() };
+      deletedEntityEdgesRef.current = new Map();
+      pendingHistoryRef.current = [];
+      dispatch({ kind: "history/reset" });
       dispatch({ kind: "investigation/active", id });
       await loadGraph(id);
     },
@@ -169,6 +324,10 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
         graphRequests.current.deactivate(id);
         if (stateRef.current.activeInvestigationId === id) {
           investigationEpoch.current += 1;
+          // The deleted investigation keeps no history, and no inverse may write into it.
+          historyEpochRef.current += 1;
+          pendingHistoryRef.current = [];
+          dispatch({ kind: "history/reset" });
         }
         dispatch({ kind: "investigation/remove", id });
         log({ severity: "info", message: "Deleted investigation" });
@@ -188,28 +347,97 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
   }, [loadGraph]);
 
   const addEntity = useCallback(
-    async (typeId: string, value: string) => {
+    async (
+      typeId: string,
+      value: string,
+      properties?: JsonProperties,
+    ): Promise<Entity | undefined> => {
       const id = stateRef.current.activeInvestigationId;
       if (id === null) {
         log({ severity: "warning", message: "Open an investigation before adding entities" });
-        return;
+        return undefined;
       }
       try {
-        const entity = await api.addEntity(id, { type: typeId, value });
+        const knownIds = new Set(
+          stateRef.current.graph.entities.map((entity) => entity.id),
+        );
+        const entity = await api.addEntity(id, { type: typeId, value, properties: properties ?? {} });
+        // The server canonicalises by type and value; a repeat add is not a new entity.
+        if (!knownIds.has(entity.id)) {
+          recordHistory({
+            kind: "entityCreated",
+            entityId: entity.id,
+            entity: { type: entity.type, value: entity.value, properties: entity.properties },
+          });
+        }
         dispatch({ kind: "selection/set", entityIds: [entity.id], edgeIds: [] });
         log({ severity: "success", message: `Added ${entity.type} ${entity.value}` });
         await loadGraph(id);
+        return entity;
       } catch (error) {
         fail("Adding entity", error);
+        return undefined;
       }
     },
-    [fail, loadGraph, log],
+    [fail, loadGraph, log, recordHistory],
+  );
+
+  /** Read the value an entity has now, for rename history. */
+  const currentEntityValue = useCallback((entityId: string): string | null => {
+    const known = stateRef.current.graph.entities.find((entity) => entity.id === entityId);
+    return known?.value ?? null;
+  }, []);
+
+  const renameEntity = useCallback(
+    async (entityId: string, value: string): Promise<Entity | undefined> => {
+      const before = currentEntityValue(entityId);
+      try {
+        const entity = await api.renameEntity(entityId, value);
+        if (before !== null) {
+          recordHistory({ kind: "entityRenamed", entityId, before, after: entity.value });
+        }
+        log({ severity: "success", message: `Renamed entity to ${entity.value}` });
+        await refreshGraph();
+        return entity;
+      } catch (error) {
+        fail("Renaming entity", error);
+        // The editor shows the API conflict message; the log keeps the failure.
+        throw error;
+      }
+    },
+    [currentEntityValue, fail, log, recordHistory, refreshGraph],
   );
 
   const deleteEntity = useCallback(
     async (entityId: string) => {
+      const graph = stateRef.current.graph;
+      const entity = graph.entities.find((item) => item.id === entityId);
+      const incident = graph.edges.filter(
+        (edge) => edge.source_id === entityId || edge.target_id === entityId,
+      );
       try {
         await api.deleteEntity(entityId);
+        if (entity !== undefined) {
+          deletedEntityEdgesRef.current.set(
+            entityId,
+            incident.map((edge) => edge.id),
+          );
+          recordHistory({
+            kind: "entityDeleted",
+            entityId,
+            entity: {
+              type: entity.type,
+              value: entity.value,
+              properties: entity.properties,
+            },
+            edges: incident.map((edge) => ({
+              source_id: edge.source_id,
+              target_id: edge.target_id,
+              label: edge.label,
+              properties: edge.properties,
+            })),
+          });
+        }
         dispatch({ kind: "selection/set", entityIds: [], edgeIds: [] });
         log({ severity: "info", message: "Deleted entity and its edges" });
         await refreshGraph();
@@ -217,35 +445,74 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
         fail("Deleting entity", error);
       }
     },
-    [fail, log, refreshGraph],
+    [fail, log, recordHistory, refreshGraph],
   );
 
   const addEdge = useCallback(
-    async (sourceId: string, targetId: string, label: string) => {
+    async (
+      sourceId: string,
+      targetId: string,
+      label: string,
+      properties?: JsonProperties,
+    ): Promise<Edge | undefined> => {
       const id = stateRef.current.activeInvestigationId;
       if (id === null) {
         log({ severity: "warning", message: "Open an investigation before adding links" });
-        return;
+        return undefined;
       }
       if (sourceId === targetId) {
         log({ severity: "warning", message: "An entity cannot link to itself" });
-        return;
+        return undefined;
       }
       try {
-        const edge = await api.addEdge(id, { source_id: sourceId, target_id: targetId, label });
+        const knownIds = new Set(stateRef.current.graph.edges.map((edge) => edge.id));
+        const edge = await api.addEdge(id, {
+          source_id: sourceId,
+          target_id: targetId,
+          label,
+          properties: properties ?? {},
+        });
+        // The server canonicalises by source, target, and label; a repeat add is not new.
+        if (!knownIds.has(edge.id)) {
+          recordHistory({
+            kind: "edgeCreated",
+            edgeId: edge.id,
+            edge: {
+              source_id: edge.source_id,
+              target_id: edge.target_id,
+              label: edge.label,
+              properties: edge.properties,
+            },
+          });
+        }
         log({ severity: "success", message: `Added link ${edge.label}` });
         await loadGraph(id);
+        return edge;
       } catch (error) {
         fail("Adding link", error);
+        return undefined;
       }
     },
-    [fail, loadGraph, log],
+    [fail, loadGraph, log, recordHistory],
   );
 
   const deleteEdge = useCallback(
     async (edgeId: string) => {
+      const edge = stateRef.current.graph.edges.find((item) => item.id === edgeId);
       try {
         await api.deleteEdge(edgeId);
+        if (edge !== undefined) {
+          recordHistory({
+            kind: "edgeDeleted",
+            edgeId,
+            edge: {
+              source_id: edge.source_id,
+              target_id: edge.target_id,
+              label: edge.label,
+              properties: edge.properties,
+            },
+          });
+        }
         dispatch({ kind: "selection/set", entityIds: [], edgeIds: [] });
         log({ severity: "info", message: "Deleted link" });
         await refreshGraph();
@@ -253,8 +520,82 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
         fail("Deleting link", error);
       }
     },
-    [fail, log, refreshGraph],
+    [fail, log, recordHistory, refreshGraph],
   );
+
+  const undo = useCallback(async () => {
+    if (historyRunningRef.current) {
+      return;
+    }
+    const entry = stateRef.current.history.undo[stateRef.current.history.undo.length - 1];
+    const investigationId = stateRef.current.activeInvestigationId;
+    if (entry === undefined || investigationId === null) {
+      return;
+    }
+    const epoch = historyEpochRef.current;
+    let succeeded = false;
+    historyRunningRef.current = true;
+    dispatch({ kind: "history/begin" });
+    try {
+      const updated = await applyHistoryEntry(
+        entry,
+        "undo",
+        investigationId,
+        historyRemapsRef.current,
+        deletedEntityEdgesRef.current,
+      );
+      if (historyEpochRef.current === epoch) {
+        dispatch({ kind: "history/undo-complete", entry: updated });
+        succeeded = true;
+      }
+    } catch (error) {
+      fail("Undoing change", error);
+    } finally {
+      historyRunningRef.current = false;
+      dispatch({ kind: "history/end" });
+      flushPendingHistory();
+      if (succeeded) {
+        await refreshGraph();
+      }
+    }
+  }, [fail, flushPendingHistory, refreshGraph]);
+
+  const redo = useCallback(async () => {
+    if (historyRunningRef.current) {
+      return;
+    }
+    const entry = stateRef.current.history.redo[stateRef.current.history.redo.length - 1];
+    const investigationId = stateRef.current.activeInvestigationId;
+    if (entry === undefined || investigationId === null) {
+      return;
+    }
+    const epoch = historyEpochRef.current;
+    let succeeded = false;
+    historyRunningRef.current = true;
+    dispatch({ kind: "history/begin" });
+    try {
+      const updated = await applyHistoryEntry(
+        entry,
+        "redo",
+        investigationId,
+        historyRemapsRef.current,
+        deletedEntityEdgesRef.current,
+      );
+      if (historyEpochRef.current === epoch) {
+        dispatch({ kind: "history/redo-complete", entry: updated });
+        succeeded = true;
+      }
+    } catch (error) {
+      fail("Redoing change", error);
+    } finally {
+      historyRunningRef.current = false;
+      dispatch({ kind: "history/end" });
+      flushPendingHistory();
+      if (succeeded) {
+        await refreshGraph();
+      }
+    }
+  }, [fail, flushPendingHistory, refreshGraph]);
 
   const applyRegistry = useCallback((registry: { plugins: PluginDescriptor[]; entity_types: EntityType[] }) => {
     dispatch({ kind: "plugins/set", plugins: registry.plugins });
@@ -378,6 +719,12 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       const epoch = investigationEpoch.current;
       const isCurrent = (): boolean =>
         stateRef.current.activeInvestigationId === id && investigationEpoch.current === epoch;
+      // Transform results change the graph outside operation history.
+      historyEpochRef.current += 1;
+      historyRemapsRef.current = { entities: new Map(), edges: new Map() };
+      deletedEntityEdgesRef.current = new Map();
+      pendingHistoryRef.current = [];
+      dispatch({ kind: "history/reset" });
       const before = new Set(
         stateRef.current.graph.entities
           .filter((entity) => entity.investigation_id === id)
@@ -466,9 +813,12 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       openInvestigation,
       refreshGraph,
       addEntity,
+      renameEntity,
       deleteEntity,
       addEdge,
       deleteEdge,
+      undo,
+      redo,
       loadPlugins,
       refreshPlugins,
       refreshSettings,
@@ -495,17 +845,20 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       loadPlugins,
       openInvestigation,
       putSetting,
+      redo,
       refreshGraph,
       refreshHealth,
       refreshInvestigations,
       refreshPlugins,
       refreshSettings,
+      renameEntity,
       renameInvestigation,
       select,
       setFilter,
       setLayout,
       startTransform,
       toggleLogs,
+      undo,
     ],
   );
 

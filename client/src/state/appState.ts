@@ -6,6 +6,14 @@ import type {
   SettingDescriptor,
   TransformRun,
 } from "../api/types";
+import {
+  moveRedoToUndo,
+  moveUndoToRedo,
+  pushHistoryEntry,
+  resetHistory,
+  type GraphHistoryEntry,
+  type GraphHistoryState,
+} from "./graphHistory.ts";
 
 /** One client-side event. Client logs never carry secret values. */
 export type LogEntry = {
@@ -39,6 +47,7 @@ export type AppState = {
   logs: LogEntry[];
   filter: { typeId: string | null; text: string };
   highlightedEntityIds: string[];
+  history: GraphHistoryState & { running: boolean };
 };
 
 const MAX_LOG_ENTRIES = 500;
@@ -65,6 +74,7 @@ export const initialState: AppState = {
   logs: [],
   filter: { typeId: null, text: "" },
   highlightedEntityIds: [],
+  history: { undo: [], redo: [], running: false },
 };
 
 export type AppAction =
@@ -83,6 +93,12 @@ export type AppAction =
   | { kind: "logs/toggle" }
   | { kind: "filter/set"; typeId: string | null; text: string }
   | { kind: "highlight/set"; entityIds: string[] }
+  | { kind: "history/push"; entry: GraphHistoryEntry }
+  | { kind: "history/undo-complete"; entry: GraphHistoryEntry }
+  | { kind: "history/redo-complete"; entry: GraphHistoryEntry }
+  | { kind: "history/reset" }
+  | { kind: "history/begin" }
+  | { kind: "history/end" }
   | { kind: "log/append"; entry: Omit<LogEntry, "id" | "at"> }
   | { kind: "log/clear" };
 
@@ -159,6 +175,37 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, filter: { typeId: action.typeId, text: action.text } };
     case "highlight/set":
       return { ...state, highlightedEntityIds: action.entityIds };
+    case "history/push":
+      return {
+        ...state,
+        history: { ...pushHistoryEntry(state.history, action.entry), running: state.history.running },
+      };
+    case "history/undo-complete":
+      return {
+        ...state,
+        history: { ...moveUndoToRedo(state.history, action.entry), running: state.history.running },
+      };
+    case "history/redo-complete":
+      return {
+        ...state,
+        history: { ...moveRedoToUndo(state.history, action.entry), running: state.history.running },
+      };
+    case "history/reset":
+      return { ...state, history: { ...resetHistory(), running: false } };
+    case "history/begin":
+      // Only one history action runs at a time.
+      if (state.history.running) {
+        return state;
+      }
+      return {
+        ...state,
+        history: {
+          ...state.history,
+          running: state.history.undo.length > 0 || state.history.redo.length > 0,
+        },
+      };
+    case "history/end":
+      return { ...state, history: { ...state.history, running: false } };
     case "log/append": {
       const entry: LogEntry = {
         ...action.entry,

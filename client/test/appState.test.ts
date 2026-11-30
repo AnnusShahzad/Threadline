@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { appReducer, initialState } from "../src/state/appState.ts";
+import type { GraphHistoryEntry } from "../src/state/graphHistory.ts";
+
+const renamed: GraphHistoryEntry = {
+  kind: "entityRenamed",
+  entityId: "ent-1",
+  before: "analyst",
+  after: "analyst2",
+};
+
+const created: GraphHistoryEntry = {
+  kind: "entityCreated",
+  entityId: "ent-2",
+  entity: { type: "username", value: "analyst", properties: {} },
+};
 
 const entity = {
   id: "entity-a",
@@ -91,4 +105,48 @@ test("run updates cannot enter another investigation", () => {
     own.runs.map((item) => item.id),
     ["run-a", "run-c"],
   );
+});
+
+test("history push clears redo branch", () => {
+  const state = appReducer(initialState, { kind: "history/push", entry: renamed });
+  const withRedo = appReducer(state, { kind: "history/undo-complete", entry: renamed });
+  assert.deepEqual(withRedo.history.redo, [renamed]);
+
+  const next = appReducer(withRedo, { kind: "history/push", entry: created });
+  assert.deepEqual(next.history.undo, [created]);
+  assert.deepEqual(next.history.redo, []);
+});
+
+test("history reset clears undo and redo", () => {
+  const state = appReducer(initialState, { kind: "history/push", entry: renamed });
+  const withRedo = appReducer(state, { kind: "history/undo-complete", entry: renamed });
+
+  const next = appReducer(withRedo, { kind: "history/reset" });
+  assert.deepEqual(next.history.undo, []);
+  assert.deepEqual(next.history.redo, []);
+});
+
+test("history running state blocks second action", () => {
+  const state = appReducer(initialState, { kind: "history/push", entry: renamed });
+  const begun = appReducer(state, { kind: "history/begin" });
+  assert.equal(begun.history.running, true);
+
+  const second = appReducer(begun, { kind: "history/begin" });
+  assert.equal(second.history.running, true);
+  assert.deepEqual(second.history.undo, [renamed]);
+
+  const ended = appReducer(begun, { kind: "history/end" });
+  assert.equal(ended.history.running, false);
+  assert.deepEqual(ended.history.undo, [renamed]);
+});
+
+test("reducer move actions preserve exact entry", () => {
+  const state = appReducer(initialState, { kind: "history/push", entry: renamed });
+  const undone = appReducer(state, { kind: "history/undo-complete", entry: renamed });
+  assert.deepEqual(undone.history.undo, []);
+  assert.deepEqual(undone.history.redo, [renamed]);
+
+  const redone = appReducer(undone, { kind: "history/redo-complete", entry: renamed });
+  assert.deepEqual(redone.history.undo, [renamed]);
+  assert.deepEqual(redone.history.redo, []);
 });

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, addEntity, renameEntity } from "../api/client";
+import { ApiError } from "../api/client";
 import type { Entity, JsonProperties } from "../api/types";
 import { Dialog } from "../app/Dialog";
 import { useApp } from "../state/AppContext";
@@ -48,7 +48,7 @@ export function EntityEditorDialog({
   onCreated,
   onRenamed,
 }: EntityEditorDialogProps): React.ReactElement {
-  const { state } = useApp();
+  const { state, commands } = useApp();
   const typeId = target.mode === "create" ? target.typeId : target.entity.type;
   const type = state.entityTypes.find((item) => item.type_id === typeId);
   const [value, setValue] = useState(target.mode === "rename" ? target.entity.value : "");
@@ -74,15 +74,24 @@ export function EntityEditorDialog({
     setError(null);
     try {
       if (target.mode === "create") {
-        const entity = await addEntity(investigationId, {
-          type: target.typeId,
-          value: trimmed,
-          properties: platformProperties(platform),
-        });
+        const entity = await commands.addEntity(
+          target.typeId,
+          trimmed,
+          platformProperties(platform),
+        );
+        if (entity === undefined) {
+          setError("Adding the entity failed.");
+          return;
+        }
         onCreated(entity);
         return;
       }
-      onRenamed?.(await renameEntity(target.entity.id, trimmed));
+      const entity = await commands.renameEntity(target.entity.id, trimmed);
+      if (entity === undefined) {
+        setError("Renaming the entity failed.");
+        return;
+      }
+      onRenamed?.(entity);
     } catch (cause) {
       setError(failureMessage(cause));
     } finally {
