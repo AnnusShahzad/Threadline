@@ -20,7 +20,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import math
 import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -37,6 +36,7 @@ from threadline.plugins.process import (
 from threadline.plugins.rate_limit import SourceRateLimiter
 from threadline.plugins.registry import PluginRecord, PluginRegistryStore
 from threadline_sdk import EdgeDraft, EntityDraft, EntitySnapshot, TransformResult
+from threadline_sdk.values import require_json
 
 MAX_OUTPUT_BYTES = 1024 * 1024
 MAX_ENTITIES = 500
@@ -243,31 +243,40 @@ class TransformRunner:
         drafts: list[EntityDraft] = []
         refs: set[str] = set()
         for item in raw:
-            if not isinstance(item, dict):
-                raise TransformExecutionError("invalid_result", "every entity must be an object")
-            unknown = set(item) - ENTITY_KEYS
-            if unknown:
-                raise TransformExecutionError(
-                    "invalid_result", f"entity has unknown keys: {sorted(unknown)}"
-                )
-            ref = _require_text(item.get("ref"), "entity ref")
-            if ref == INPUT_REF:
-                raise TransformExecutionError("invalid_result", "entity ref 'input' is reserved")
-            if ref in refs:
-                raise TransformExecutionError("invalid_result", f"duplicate entity ref: {ref}")
-            refs.add(ref)
-            type_id = _require_text(item.get("type_id"), f"entity {ref} type_id")
-            value = _require_text(item.get("value"), f"entity {ref} value")
-            properties = item.get("properties", {})
-            if not isinstance(properties, dict):
-                raise TransformExecutionError(
-                    "invalid_result", f"entity {ref} properties must be a JSON object"
-                )
-            _require_json_value(properties, f"entity {ref} properties")
-            self._validate_type(type_id, request)
-            self._validate_properties(type_id, properties)
-            drafts.append(EntityDraft(ref=ref, type_id=type_id, value=value, properties=properties))
+            draft = self._parse_one_entity(item, refs, request)
+            drafts.append(draft)
         return tuple(drafts)
+
+    def _parse_one_entity(
+        self,
+        item: Any,
+        refs: set[str],
+        request: TransformRunRequest,
+    ) -> EntityDraft:
+        if not isinstance(item, dict):
+            raise TransformExecutionError("invalid_result", "every entity must be an object")
+        unknown = set(item) - ENTITY_KEYS
+        if unknown:
+            raise TransformExecutionError(
+                "invalid_result", f"entity has unknown keys: {sorted(unknown)}"
+            )
+        ref = _require_text(item.get("ref"), "entity ref")
+        if ref == INPUT_REF:
+            raise TransformExecutionError("invalid_result", "entity ref 'input' is reserved")
+        if ref in refs:
+            raise TransformExecutionError("invalid_result", f"duplicate entity ref: {ref}")
+        refs.add(ref)
+        type_id = _require_text(item.get("type_id"), f"entity {ref} type_id")
+        value = _require_text(item.get("value"), f"entity {ref} value")
+        properties = item.get("properties", {})
+        if not isinstance(properties, dict):
+            raise TransformExecutionError(
+                "invalid_result", f"entity {ref} properties must be a JSON object"
+            )
+        _require_json_value(properties, f"entity {ref} properties")
+        self._validate_type(type_id, request)
+        self._validate_properties(type_id, properties)
+        return EntityDraft(ref=ref, type_id=type_id, value=value, properties=properties)
 
     def _parse_edges(
         self,
@@ -284,36 +293,35 @@ class TransformRunner:
         refs = {draft.ref for draft in entities} | {INPUT_REF}
         drafts: list[EdgeDraft] = []
         for item in raw:
-            if not isinstance(item, dict):
-                raise TransformExecutionError("invalid_result", "every edge must be an object")
-            unknown = set(item) - EDGE_KEYS
-            if unknown:
-                raise TransformExecutionError(
-                    "invalid_result", f"edge has unknown keys: {sorted(unknown)}"
-                )
-            source_ref = _require_text(item.get("source_ref"), "edge source_ref")
-            target_ref = _require_text(item.get("target_ref"), "edge target_ref")
-            label = _require_text(item.get("label"), "edge label")
-            properties = item.get("properties", {})
-            if not isinstance(properties, dict):
-                raise TransformExecutionError(
-                    "invalid_result", "edge properties must be a JSON object"
-                )
-            _require_json_value(properties, "edge properties")
-            for ref in (source_ref, target_ref):
-                if ref not in refs:
-                    raise TransformExecutionError(
-                        "invalid_result", f"edge references unknown entity ref: {ref}"
-                    )
-            drafts.append(
-                EdgeDraft(
-                    source_ref=source_ref,
-                    target_ref=target_ref,
-                    label=label,
-                    properties=properties,
-                )
-            )
+            drafts.append(self._parse_one_edge(item, refs))
         return tuple(drafts)
+
+    def _parse_one_edge(self, item: Any, refs: set[str]) -> EdgeDraft:
+        if not isinstance(item, dict):
+            raise TransformExecutionError("invalid_result", "every edge must be an object")
+        unknown = set(item) - EDGE_KEYS
+        if unknown:
+            raise TransformExecutionError(
+                "invalid_result", f"edge has unknown keys: {sorted(unknown)}"
+            )
+        source_ref = _require_text(item.get("source_ref"), "edge source_ref")
+        target_ref = _require_text(item.get("target_ref"), "edge target_ref")
+        label = _require_text(item.get("label"), "edge label")
+        properties = item.get("properties", {})
+        if not isinstance(properties, dict):
+            raise TransformExecutionError("invalid_result", "edge properties must be a JSON object")
+        _require_json_value(properties, "edge properties")
+        for ref in (source_ref, target_ref):
+            if ref not in refs:
+                raise TransformExecutionError(
+                    "invalid_result", f"edge references unknown entity ref: {ref}"
+                )
+        return EdgeDraft(
+            source_ref=source_ref,
+            target_ref=target_ref,
+            label=label,
+            properties=properties,
+        )
 
     def _validate_type(self, type_id: str, request: TransformRunRequest) -> None:
         registry = self._registry.registry
@@ -386,24 +394,15 @@ def redact(text: str, secrets: Iterable[str]) -> str:
 
 
 def _require_json_value(value: Any, name: str) -> None:
-    """Reject property values that JSON cannot carry faithfully."""
-    if value is None or isinstance(value, (str, bool, int)):
-        return
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise TransformExecutionError("invalid_result", f"{name} must hold finite numbers")
-        return
-    if isinstance(value, list):
-        for index, item in enumerate(value):
-            _require_json_value(item, f"{name}[{index}]")
-        return
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise TransformExecutionError("invalid_result", f"{name} keys must be strings")
-            _require_json_value(item, f"{name}.{key}")
-        return
-    raise TransformExecutionError("invalid_result", f"{name} must be JSON-compatible")
+    """Reject property values that JSON cannot carry faithfully.
+
+    The SDK owns the walk, so one rule decides what crosses the plugin
+    boundary; only the error type is the runner's to choose.
+    """
+    try:
+        require_json(value, name)
+    except ValueError as error:
+        raise TransformExecutionError("invalid_result", str(error)) from None
 
 
 def _matches_data_type(value: Any, data_type: str) -> bool:

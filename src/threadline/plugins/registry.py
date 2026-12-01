@@ -201,6 +201,16 @@ def _disable_duplicate_plugin_ids(records: list[PluginRecord]) -> list[PluginRec
     ]
 
 
+def _first_clashing_entity_type(
+    record: PluginRecord, duplicates: set[str], builtins: set[str]
+) -> str | None:
+    """Return the first entity type this plugin cannot register."""
+    for entity in record.entities:
+        if entity.type_id in duplicates or entity.type_id in builtins:
+            return entity.type_id
+    return None
+
+
 def _disable_duplicate_entity_types(records: list[PluginRecord]) -> list[PluginRecord]:
     counts: dict[str, int] = {}
     for record in records:
@@ -215,16 +225,12 @@ def _disable_duplicate_entity_types(records: list[PluginRecord]) -> list[PluginR
         if not record.enabled:
             disabled.append(record)
             continue
-        clashes = [
-            entity.type_id
-            for entity in record.entities
-            if entity.type_id in duplicates or entity.type_id in builtins
-        ]
-        if clashes:
-            reason = f"entity type {clashes[0]} is already registered by the core or another plugin"
-            disabled.append(_disable(record, reason))
-        else:
+        clash = _first_clashing_entity_type(record, duplicates, builtins)
+        if clash is None:
             disabled.append(record)
+            continue
+        reason = f"entity type {clash} is already registered by the core or another plugin"
+        disabled.append(_disable(record, reason))
     return disabled
 
 
@@ -253,6 +259,15 @@ def _disable_duplicate_transform_ids(records: list[PluginRecord]) -> list[Plugin
     return disabled
 
 
+def _first_unknown_type_reference(record: PluginRecord, known: set[str]) -> str | None:
+    """Return the first entity type a transform of this plugin references in vain."""
+    for transform in record.transforms:
+        for type_id in (*transform.input_type_ids, *transform.output_type_ids):
+            if type_id not in known:
+                return type_id
+    return None
+
+
 def _disable_unknown_type_references(records: list[PluginRecord]) -> list[PluginRecord]:
     known = {definition.type_id for definition in BUILTIN_ENTITY_TYPES}
     for record in records:
@@ -263,18 +278,11 @@ def _disable_unknown_type_references(records: list[PluginRecord]) -> list[Plugin
         if not record.enabled:
             disabled.append(record)
             continue
-        unknown: str | None = None
-        for transform in record.transforms:
-            for type_id in (*transform.input_type_ids, *transform.output_type_ids):
-                if type_id not in known:
-                    unknown = type_id
-                    break
-            if unknown is not None:
-                break
-        if unknown is not None:
-            disabled.append(_disable(record, f"transform references unknown entity type {unknown}"))
-        else:
+        unknown = _first_unknown_type_reference(record, known)
+        if unknown is None:
             disabled.append(record)
+            continue
+        disabled.append(_disable(record, f"transform references unknown entity type {unknown}"))
     return disabled
 
 
