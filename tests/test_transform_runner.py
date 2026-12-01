@@ -38,13 +38,32 @@ if "--describe" in sys.argv:
     print(json.dumps({
         "plugin_id": "fake",
         "version": "1.0.0",
-        "entities": [],
+        "entities": [{
+            "type_id": "host",
+            "label": "Host",
+            "category": "Network",
+            "icon": "server",
+            "property_specs": [
+                {"key": "hostname", "label": "Hostname", "data_type": "string"},
+                {"key": "port", "label": "Port", "data_type": "integer"},
+                {"key": "score", "label": "Score", "data_type": "number"},
+                {"key": "reachable", "label": "Reachable", "data_type": "boolean"},
+            ],
+        }],
         "transforms": [{
             "transform_id": "domain_to_record",
             "label": "Domain to Record",
             "source_id": "fake_source",
             "input_type_ids": ["domain"],
             "output_type_ids": ["domain"],
+            "timeout_seconds": 5,
+            "settings": ["api_key"],
+        }, {
+            "transform_id": "domain_to_host",
+            "label": "Domain to Host",
+            "source_id": "fake_source",
+            "input_type_ids": ["domain"],
+            "output_type_ids": ["host"],
             "timeout_seconds": 5,
             "settings": ["api_key"],
         }, {
@@ -193,6 +212,16 @@ elif mode == "username_property":
                 "profile_url": "https://example.test/handle",
                 "followers": 42,
             },
+        }],
+        "edges": [],
+    }))
+elif mode == "host_property":
+    print(json.dumps({
+        "entities": [{
+            "ref": "e1",
+            "type_id": "host",
+            "value": "out.example",
+            "properties": json.loads(os.environ["HOST_PROPERTIES"]),
         }],
         "edges": [],
     }))
@@ -642,6 +671,62 @@ async def test_username_results_keep_dynamic_properties(
             "profile_url": "https://example.test/handle",
             "followers": 42,
         }
+    finally:
+        await database.close()
+
+
+@pytest.mark.parametrize(
+    ("properties", "expected"),
+    [
+        ({"hostname": "a", "port": 443, "score": 1.5, "reachable": True}, "accepted"),
+        ({"port": "443"}, "invalid_result"),
+        ({"port": True}, "invalid_result"),
+        ({"port": 1.5}, "invalid_result"),
+        ({"score": "1.5"}, "invalid_result"),
+        ({"score": True}, "invalid_result"),
+        ({"reachable": "yes"}, "invalid_result"),
+        ({"reachable": 1}, "invalid_result"),
+    ],
+)
+async def test_declared_property_data_types_are_enforced(
+    paths: Paths,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    properties: dict[str, object],
+    expected: str,
+) -> None:
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Data type test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+        monkeypatch.setenv("FAKE_MODE", "host_property")
+        monkeypatch.setenv("HOST_PROPERTIES", json.dumps(properties))
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_host")
+        finished = await _wait_for_run(RunRepository(database), run.id)
+
+        if expected == "accepted":
+            assert finished.status is RunStatus.SUCCEEDED
+            snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+            observed = next(
+                observation for observation in snapshot.observations if observation.entity_id
+            )
+            assert observed.properties == properties
+            return
+
+        assert finished.status is RunStatus.FAILED
+        assert finished.error_code == "invalid_result"
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {"seed.example"}
+        assert snapshot.observations == ()
     finally:
         await database.close()
 
