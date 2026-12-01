@@ -11,6 +11,7 @@ import asyncio
 import json
 import re
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -167,9 +168,7 @@ def read_manifest(manifest_file: Path) -> PluginManifest:
     except OSError as error:
         raise PluginContractError(f"plugin.json could not be read: {error}") from error
     payload = _decode_json_object(raw, "plugin.json")
-    plugin_id = _require_text(payload.get("id"), "plugin id")
-    if not PLUGIN_ID_PATTERN.fullmatch(plugin_id):
-        raise PluginContractError(f"plugin id {plugin_id!r} must match {PLUGIN_ID_PATTERN.pattern}")
+    plugin_id = _require_matching_id(payload.get("id"), "plugin id")
     name = _require_text(payload.get("name"), "plugin name")
     version = _require_text(payload.get("version"), "plugin version")
     if not SEMVER_PATTERN.fullmatch(version):
@@ -247,11 +246,7 @@ def _parse_entities(raw: Any) -> tuple[EntityTypeMetadata, ...]:
     seen: set[str] = set()
     for item in items:
         entity = _require_mapping(item, "entity metadata")
-        type_id = _require_text(entity.get("type_id"), "entity type_id")
-        if not PLUGIN_ID_PATTERN.fullmatch(type_id):
-            raise PluginContractError(
-                f"entity type_id {type_id!r} must match {PLUGIN_ID_PATTERN.pattern}"
-            )
+        type_id = _require_matching_id(entity.get("type_id"), "entity type_id")
         if type_id in seen:
             raise PluginContractError(f"duplicate entity type_id: {type_id}")
         seen.add(type_id)
@@ -302,40 +297,10 @@ def _parse_transforms(raw: Any, settings: tuple[SettingSpec, ...]) -> tuple[Tran
     seen: set[str] = set()
     for item in items:
         transform = _require_mapping(item, "transform metadata")
-        transform_id = _require_text(transform.get("transform_id"), "transform_id")
-        if not PLUGIN_ID_PATTERN.fullmatch(transform_id):
-            raise PluginContractError(
-                f"transform id {transform_id!r} must match {PLUGIN_ID_PATTERN.pattern}"
-            )
-        if transform_id in seen:
-            raise PluginContractError(f"duplicate transform id: {transform_id}")
-        seen.add(transform_id)
-        timeout = transform.get("timeout_seconds")
-        if isinstance(timeout, bool) or not isinstance(timeout, int):
-            raise PluginContractError(
-                f"transform {transform_id} timeout_seconds must be an integer"
-            )
-        if timeout <= 0 or timeout > MAX_TIMEOUT_SECONDS:
-            raise PluginContractError(
-                f"transform {transform_id} timeout_seconds must be between 1 and "
-                f"{MAX_TIMEOUT_SECONDS}"
-            )
-        source_id = _require_text(transform.get("source_id"), f"transform {transform_id} source_id")
-        if not PLUGIN_ID_PATTERN.fullmatch(source_id):
-            raise PluginContractError(
-                f"transform {transform_id} source_id {source_id!r} must match "
-                f"{PLUGIN_ID_PATTERN.pattern}"
-            )
-        declared_settings = _require_list(
-            transform.get("settings"), f"transform {transform_id} settings"
+        transform_id = _unique_transform_id(transform, seen)
+        source_id = _require_matching_id(
+            transform.get("source_id"), f"transform {transform_id} source_id"
         )
-        setting_keys: list[str] = []
-        for setting_key in declared_settings:
-            if not isinstance(setting_key, str) or setting_key not in known_settings:
-                raise PluginContractError(
-                    f"transform {transform_id} references undeclared setting {setting_key!r}"
-                )
-            setting_keys.append(setting_key)
         transforms.append(
             TransformMetadata(
                 transform_id=transform_id,
@@ -343,25 +308,60 @@ def _parse_transforms(raw: Any, settings: tuple[SettingSpec, ...]) -> tuple[Tran
                 source_id=source_id,
                 input_type_ids=_parse_type_ids(transform.get("input_type_ids"), transform_id),
                 output_type_ids=_parse_type_ids(transform.get("output_type_ids"), transform_id),
-                timeout_seconds=timeout,
-                settings=tuple(setting_keys),
+                timeout_seconds=_require_timeout(transform.get("timeout_seconds"), transform_id),
+                settings=_declared_setting_keys(
+                    transform.get("settings"), known_settings, transform_id
+                ),
             )
         )
     return tuple(transforms)
 
 
+def _unique_transform_id(transform: Mapping[str, Any], seen: set[str]) -> str:
+    """Return the declared transform id, rejecting a repeat inside one plugin."""
+    transform_id = _require_matching_id(transform.get("transform_id"), "transform id")
+    if transform_id in seen:
+        raise PluginContractError(f"duplicate transform id: {transform_id}")
+    seen.add(transform_id)
+    return transform_id
+
+
+def _require_matching_id(value: Any, name: str) -> str:
+    identifier = _require_text(value, name)
+    if not PLUGIN_ID_PATTERN.fullmatch(identifier):
+        raise PluginContractError(f"{name} {identifier!r} must match {PLUGIN_ID_PATTERN.pattern}")
+    return identifier
+
+
+def _require_timeout(value: Any, transform_id: str) -> int:
+    """Return a transform timeout inside the range the runner accepts."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise PluginContractError(f"transform {transform_id} timeout_seconds must be an integer")
+    if value <= 0 or value > MAX_TIMEOUT_SECONDS:
+        raise PluginContractError(
+            f"transform {transform_id} timeout_seconds must be between 1 and {MAX_TIMEOUT_SECONDS}"
+        )
+    return value
+
+
+def _declared_setting_keys(
+    raw: Any, known_settings: set[str], transform_id: str
+) -> tuple[str, ...]:
+    """Return the setting keys a transform declares, all of them on the plugin."""
+    items = _require_list(raw, f"transform {transform_id} settings")
+    keys: list[str] = []
+    for key in items:
+        if not isinstance(key, str) or key not in known_settings:
+            raise PluginContractError(
+                f"transform {transform_id} references undeclared setting {key!r}"
+            )
+        keys.append(key)
+    return tuple(keys)
+
+
 def _parse_type_ids(raw: Any, transform_id: str) -> tuple[str, ...]:
     items = _require_list(raw, f"transform {transform_id} type ids")
-    type_ids: list[str] = []
-    for item in items:
-        type_id = _require_text(item, f"transform {transform_id} type id")
-        if not PLUGIN_ID_PATTERN.fullmatch(type_id):
-            raise PluginContractError(
-                f"transform {transform_id} references type {type_id!r}, which must match "
-                f"{PLUGIN_ID_PATTERN.pattern}"
-            )
-        type_ids.append(type_id)
-    return tuple(type_ids)
+    return tuple(_require_matching_id(item, f"transform {transform_id} type id") for item in items)
 
 
 def _parse_settings(raw: Any) -> tuple[SettingSpec, ...]:
