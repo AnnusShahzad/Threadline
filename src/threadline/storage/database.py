@@ -82,6 +82,34 @@ class Database:
         """Close the underlying connection."""
         await self.connection.close()
 
+    async def fetch_one(
+        self, statement: str, parameters: tuple[object, ...] = ()
+    ) -> aiosqlite.Row | None:
+        """Return the first row of one query, closing the cursor either way."""
+        cursor = await self.connection.execute(statement, parameters)
+        try:
+            return await cursor.fetchone()
+        finally:
+            await cursor.close()
+
+    async def fetch_all(
+        self, statement: str, parameters: tuple[object, ...] = ()
+    ) -> list[aiosqlite.Row]:
+        """Return every row of one query, closing the cursor either way."""
+        cursor = await self.connection.execute(statement, parameters)
+        try:
+            return list(await cursor.fetchall())
+        finally:
+            await cursor.close()
+
+    async def execute_write(self, statement: str, parameters: tuple[object, ...] = ()) -> int:
+        """Run one write and return how many rows it changed."""
+        cursor = await self.connection.execute(statement, parameters)
+        try:
+            return cursor.rowcount
+        finally:
+            await cursor.close()
+
 
 async def open_database(database_file: Path) -> Database:
     """Return an open database whose schema is at the latest migration."""

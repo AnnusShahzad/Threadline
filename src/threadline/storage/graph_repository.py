@@ -18,10 +18,14 @@ from threadline.domain import (
 )
 from threadline.storage.database import Database
 from threadline.storage.graph_rows import (
+    canonical_edges,
+    canonical_entities,
+    delete_by_id,
     edge_from_row,
     encode_properties,
     entity_from_row,
     observation_from_row,
+    require_owned_investigation,
 )
 from threadline.storage.values import require_text, utc_now
 from threadline_sdk import JSONValue
@@ -94,7 +98,7 @@ class GraphRepository:
     async def get_entity(self, entity_id: str) -> Entity:
         """Return one canonical entity."""
         async with self._database.read():
-            cursor = await self._database.connection.execute(
+            row = await self._database.fetch_one(
                 """
                 SELECT id, investigation_id, type, value, properties, created_at
                 FROM entities
@@ -102,10 +106,6 @@ class GraphRepository:
                 """,
                 (entity_id,),
             )
-            try:
-                row = await cursor.fetchone()
-            finally:
-                await cursor.close()
         if row is None:
             raise NotFoundError(f"entity {entity_id} does not exist")
         return entity_from_row(row)
@@ -120,7 +120,7 @@ class GraphRepository:
         """Rename one canonical entity and keep its analyst properties."""
         clean_value = require_text(value, "entity value")
         async with self._database.transaction():
-            cursor = await self._database.connection.execute(
+            row = await self._database.fetch_one(
                 """
                 SELECT id, investigation_id, type, value, properties, created_at
                 FROM entities
@@ -128,10 +128,6 @@ class GraphRepository:
                 """,
                 (entity_id,),
             )
-            try:
-                row = await cursor.fetchone()
-            finally:
-                await cursor.close()
             if row is None:
                 raise NotFoundError(f"entity {entity_id} does not exist")
             entity = entity_from_row(row)
@@ -163,16 +159,7 @@ class GraphRepository:
 
     async def delete_entity(self, entity_id: str) -> None:
         """Delete one entity; schema cascades incident edges and observations."""
-        async with self._database.transaction():
-            cursor = await self._database.connection.execute(
-                "DELETE FROM entities WHERE id = ?", (entity_id,)
-            )
-            try:
-                changed = cursor.rowcount
-            finally:
-                await cursor.close()
-            if changed == 0:
-                raise NotFoundError(f"entity {entity_id} does not exist")
+        await delete_by_id(self._database, "DELETE FROM entities WHERE id = ?", entity_id, "entity")
 
     async def add_edge(
         self,
@@ -246,16 +233,7 @@ class GraphRepository:
 
     async def delete_edge(self, edge_id: str) -> None:
         """Delete one edge and its attached observations."""
-        async with self._database.transaction():
-            cursor = await self._database.connection.execute(
-                "DELETE FROM edges WHERE id = ?", (edge_id,)
-            )
-            try:
-                changed = cursor.rowcount
-            finally:
-                await cursor.close()
-            if changed == 0:
-                raise NotFoundError(f"edge {edge_id} does not exist")
+        await delete_by_id(self._database, "DELETE FROM edges WHERE id = ?", edge_id, "edge")
 
     async def load_graph_snapshot(self, investigation_id: str) -> GraphSnapshot:
         """Load canonical rows and observations with a fixed query count."""
@@ -272,40 +250,13 @@ class GraphRepository:
             )
 
     async def _fetch_entities(self, investigation_id: str) -> list[Entity]:
-        cursor = await self._database.connection.execute(
-            """
-            SELECT id, investigation_id, type, value, properties, created_at
-            FROM entities
-            WHERE investigation_id = ?
-            ORDER BY created_at, id
-            """,
-            (investigation_id,),
-        )
-        try:
-            rows = await cursor.fetchall()
-        finally:
-            await cursor.close()
-        return [entity_from_row(row) for row in rows]
+        return await canonical_entities(self._database, investigation_id)
 
     async def _fetch_edges(self, investigation_id: str) -> list[Edge]:
-        cursor = await self._database.connection.execute(
-            """
-            SELECT id, investigation_id, source_id, target_id, label,
-                   properties, transform, created_at
-            FROM edges
-            WHERE investigation_id = ?
-            ORDER BY created_at, id
-            """,
-            (investigation_id,),
-        )
-        try:
-            rows = await cursor.fetchall()
-        finally:
-            await cursor.close()
-        return [edge_from_row(row) for row in rows]
+        return await canonical_edges(self._database, investigation_id)
 
     async def _list_observations(self, investigation_id: str) -> list[PropertyObservation]:
-        cursor = await self._database.connection.execute(
+        rows = await self._database.fetch_all(
             """
             SELECT observations.id, observations.run_id, observations.entity_id,
                    observations.edge_id, observations.properties_json
@@ -316,26 +267,18 @@ class GraphRepository:
             """,
             (investigation_id,),
         )
-        try:
-            rows = await cursor.fetchall()
-        finally:
-            await cursor.close()
         return [observation_from_row(row) for row in rows]
 
     async def _entity_id_by_identity(
         self, investigation_id: str, entity_type: str, value: str
     ) -> str | None:
-        cursor = await self._database.connection.execute(
+        row = await self._database.fetch_one(
             """
             SELECT id FROM entities
             WHERE investigation_id = ? AND type = ? AND value = ?
             """,
             (investigation_id, entity_type, value),
         )
-        try:
-            row = await cursor.fetchone()
-        finally:
-            await cursor.close()
         if row is None:
             return None
         return str(row[0])
@@ -343,7 +286,7 @@ class GraphRepository:
     async def _find_entity_by_identity(
         self, investigation_id: str, entity_type: str, value: str
     ) -> Entity:
-        cursor = await self._database.connection.execute(
+        row = await self._database.fetch_one(
             """
             SELECT id, investigation_id, type, value, properties, created_at
             FROM entities
@@ -351,10 +294,6 @@ class GraphRepository:
             """,
             (investigation_id, entity_type, value),
         )
-        try:
-            row = await cursor.fetchone()
-        finally:
-            await cursor.close()
         if row is None:
             raise ValidationError(
                 f"canonical entity {entity_type} {value} does not exist "
@@ -363,7 +302,7 @@ class GraphRepository:
         return entity_from_row(row)
 
     async def _find_edge_by_identity(self, source_id: str, target_id: str, label: str) -> Edge:
-        cursor = await self._database.connection.execute(
+        row = await self._database.fetch_one(
             """
             SELECT id, investigation_id, source_id, target_id, label,
                    properties, transform, created_at
@@ -372,10 +311,6 @@ class GraphRepository:
             """,
             (source_id, target_id, label),
         )
-        try:
-            row = await cursor.fetchone()
-        finally:
-            await cursor.close()
         if row is None:
             raise ValidationError(
                 f"canonical edge {source_id} -> {target_id} ({label}) does not exist"
@@ -383,27 +318,16 @@ class GraphRepository:
         return edge_from_row(row)
 
     async def _require_investigation(self, investigation_id: str) -> None:
-        cursor = await self._database.connection.execute(
+        row = await self._database.fetch_one(
             "SELECT 1 FROM investigations WHERE id = ?", (investigation_id,)
         )
-        try:
-            row = await cursor.fetchone()
-        finally:
-            await cursor.close()
         if row is None:
             raise NotFoundError(f"investigation {investigation_id} does not exist")
 
     async def _require_entity_in_investigation(self, entity_id: str, investigation_id: str) -> None:
-        cursor = await self._database.connection.execute(
+        row = await self._database.fetch_one(
             "SELECT investigation_id FROM entities WHERE id = ?", (entity_id,)
         )
-        try:
-            row = await cursor.fetchone()
-        finally:
-            await cursor.close()
         if row is None:
             raise NotFoundError(f"entity {entity_id} does not exist")
-        if str(row[0]) != investigation_id:
-            raise ValidationError(
-                f"entity {entity_id} does not belong to investigation {investigation_id}"
-            )
+        require_owned_investigation(row, entity_id, investigation_id, "entity")

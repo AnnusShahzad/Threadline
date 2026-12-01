@@ -18,7 +18,13 @@ from threadline.domain import (
 )
 from threadline.entities.builtin import normalize_value
 from threadline.storage.database import Database
-from threadline.storage.graph_rows import edge_from_row, encode_properties, entity_from_row
+from threadline.storage.graph_rows import (
+    canonical_edges,
+    canonical_entities,
+    encode_properties,
+    require_input_entity,
+    require_owned_investigation,
+)
 from threadline.storage.values import require_text, utc_now
 from threadline_sdk import EdgeDraft, EntityDraft
 
@@ -244,71 +250,23 @@ class TransformResultRepository:
             )
 
     async def _fetch_entities(self, investigation_id: str) -> list[Entity]:
-        cursor = await self._database.connection.execute(
-            """
-            SELECT id, investigation_id, type, value, properties, created_at
-            FROM entities
-            WHERE investigation_id = ?
-            ORDER BY created_at, id
-            """,
-            (investigation_id,),
-        )
-        try:
-            rows = await cursor.fetchall()
-        finally:
-            await cursor.close()
-        return [entity_from_row(row) for row in rows]
+        return await canonical_entities(self._database, investigation_id)
 
     async def _fetch_edges(self, investigation_id: str) -> list[Edge]:
-        cursor = await self._database.connection.execute(
-            """
-            SELECT id, investigation_id, source_id, target_id, label,
-                   properties, transform, created_at
-            FROM edges
-            WHERE investigation_id = ?
-            ORDER BY created_at, id
-            """,
-            (investigation_id,),
-        )
-        try:
-            rows = await cursor.fetchall()
-        finally:
-            await cursor.close()
-        return [edge_from_row(row) for row in rows]
+        return await canonical_edges(self._database, investigation_id)
 
     async def _require_run(self, investigation_id: str, run_id: str) -> str:
-        cursor = await self._database.connection.execute(
+        row = await self._database.fetch_one(
             "SELECT investigation_id, transform_id FROM transform_runs WHERE id = ?",
             (run_id,),
         )
-        try:
-            row = await cursor.fetchone()
-        finally:
-            await cursor.close()
         if row is None:
             raise NotFoundError(f"transform run {run_id} does not exist")
-        if str(row[0]) != investigation_id:
-            raise ValidationError(
-                f"transform run {run_id} does not belong to investigation {investigation_id}"
-            )
+        require_owned_investigation(row, run_id, investigation_id, "transform run")
         return str(row[1])
 
     async def _require_input_entity(self, investigation_id: str, input_entity_id: str) -> None:
-        cursor = await self._database.connection.execute(
-            """
-            SELECT 1 FROM entities
-            WHERE id = ? AND investigation_id = ?
-            """,
-            (input_entity_id, investigation_id),
-        )
-        try:
-            row = await cursor.fetchone()
-        finally:
-            await cursor.close()
-        if row is None:
-            raise NotFoundError(
-                f"entity {input_entity_id} does not exist in investigation {investigation_id}"
-            )
+        await require_input_entity(self._database, investigation_id, input_entity_id)
 
 
 @dataclass(frozen=True)

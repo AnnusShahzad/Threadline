@@ -14,6 +14,7 @@ from threadline.domain import (
     ValidationError,
 )
 from threadline.storage.database import Database
+from threadline.storage.graph_rows import require_input_entity
 from threadline.storage.values import require_text, utc_now
 
 MAX_LOG_BYTES = 64 * 1024
@@ -83,18 +84,9 @@ class RunRepository:
 
     async def mark_running(self, run_id: str) -> TransformRun:
         """Move one queued run to running."""
-        async with self._database.transaction():
-            run = await self._get(run_id)
-            if run.status is not RunStatus.QUEUED:
-                raise ConflictError(
-                    f"transform run {run_id} cannot move from {run.status.value} to running"
-                )
-            changed = await self._update_status(
-                run_id, RunStatus.QUEUED, RunStatus.RUNNING, started_at=utc_now()
-            )
-            if changed == 0:
-                raise ConflictError(f"transform run {run_id} status changed before running")
-            return await self._get(run_id)
+        return await self._transition(
+            run_id, RunStatus.QUEUED, RunStatus.RUNNING, started_at=utc_now()
+        )
 
     async def append_log(self, run_id: str, message: str) -> TransformRun:
         """Append safe diagnostic text, retaining at most 64 KiB."""
@@ -107,31 +99,18 @@ class RunRepository:
                     f"transform run {run_id} cannot append log while {run.status.value}"
                 )
             bounded = _bounded_log(run.log + message)
-            cursor = await self._database.connection.execute(
+            changed = await self._database.execute_write(
                 "UPDATE transform_runs SET log = ? WHERE id = ?", (bounded, run_id)
             )
-            try:
-                changed = cursor.rowcount
-            finally:
-                await cursor.close()
             if changed == 0:
                 raise NotFoundError(f"transform run {run_id} does not exist")
             return await self._get(run_id)
 
     async def mark_succeeded(self, run_id: str) -> TransformRun:
         """Move one running run to succeeded."""
-        async with self._database.transaction():
-            run = await self._get(run_id)
-            if run.status is not RunStatus.RUNNING:
-                raise ConflictError(
-                    f"transform run {run_id} cannot move from {run.status.value} to succeeded"
-                )
-            changed = await self._update_status(
-                run_id, RunStatus.RUNNING, RunStatus.SUCCEEDED, completed_at=utc_now()
-            )
-            if changed == 0:
-                raise ConflictError(f"transform run {run_id} status changed before succeeding")
-            return await self._get(run_id)
+        return await self._transition(
+            run_id, RunStatus.RUNNING, RunStatus.SUCCEEDED, completed_at=utc_now()
+        )
 
     async def mark_failed(self, run_id: str, error_code: str, error_message: str) -> TransformRun:
         """Move one queued or running run to failed."""
@@ -143,7 +122,7 @@ class RunRepository:
                 raise ConflictError(
                     f"transform run {run_id} cannot move from {run.status.value} to failed"
                 )
-            cursor = await self._database.connection.execute(
+            changed = await self._database.execute_write(
                 """
                 UPDATE transform_runs
                 SET status = ?, error_code = ?, error_message = ?, completed_at = ?
@@ -158,10 +137,6 @@ class RunRepository:
                     run.status.value,
                 ),
             )
-            try:
-                changed = cursor.rowcount
-            finally:
-                await cursor.close()
             if changed == 0:
                 raise ConflictError(f"transform run {run_id} status changed before failing")
             return await self._get(run_id)
@@ -174,7 +149,7 @@ class RunRepository:
     async def observation_counts(self, run_id: str) -> tuple[int, int]:
         """Return how many entities and edges one run observed."""
         async with self._database.read():
-            cursor = await self._database.connection.execute(
+            row = await self._database.fetch_one(
                 """
                 SELECT
                     SUM(CASE WHEN entity_id IS NOT NULL THEN 1 ELSE 0 END),
@@ -184,10 +159,6 @@ class RunRepository:
                 """,
                 (run_id,),
             )
-            try:
-                row = await cursor.fetchone()
-            finally:
-                await cursor.close()
         if row is None or row[0] is None:
             return (0, 0)
         return (int(row[0]), int(row[1]))
@@ -197,7 +168,7 @@ class RunRepository:
         clean_code = require_text(error_code, "error code")
         clean_message = require_text(error_message, "error message")
         async with self._database.transaction():
-            cursor = await self._database.connection.execute(
+            return await self._database.execute_write(
                 """
                 UPDATE transform_runs
                 SET status = ?, error_code = ?, error_message = ?, completed_at = ?
@@ -205,13 +176,35 @@ class RunRepository:
                 """,
                 (RunStatus.FAILED.value, clean_code, clean_message, utc_now()),
             )
-            try:
-                return cursor.rowcount
-            finally:
-                await cursor.close()
+
+    async def _transition(
+        self,
+        run_id: str,
+        expected: RunStatus,
+        new_status: RunStatus,
+        *,
+        started_at: str | None = None,
+        completed_at: str | None = None,
+    ) -> TransformRun:
+        """Move one run to a new status under its write lock."""
+        async with self._database.transaction():
+            run = await self._get(run_id)
+            if run.status is not expected:
+                raise ConflictError(
+                    f"transform run {run_id} cannot move from {run.status.value} to "
+                    f"{new_status.value}"
+                )
+            changed = await self._update_status(
+                run_id, expected, new_status, started_at=started_at, completed_at=completed_at
+            )
+            if changed == 0:
+                raise ConflictError(
+                    f"transform run {run_id} status changed before {new_status.value}"
+                )
+            return await self._get(run_id)
 
     async def _get(self, run_id: str) -> TransformRun:
-        cursor = await self._database.connection.execute(
+        row = await self._database.fetch_one(
             """
             SELECT id, investigation_id, plugin_id, plugin_version, transform_id,
                    input_entity_id, status, error_code, error_message, log,
@@ -221,10 +214,6 @@ class RunRepository:
             """,
             (run_id,),
         )
-        try:
-            row = await cursor.fetchone()
-        finally:
-            await cursor.close()
         if row is None:
             raise NotFoundError(f"transform run {run_id} does not exist")
         return _run_from_row(row)
@@ -238,7 +227,7 @@ class RunRepository:
         started_at: str | None = None,
         completed_at: str | None = None,
     ) -> int:
-        cursor = await self._database.connection.execute(
+        return await self._database.execute_write(
             """
             UPDATE transform_runs
             SET status = ?,
@@ -248,29 +237,9 @@ class RunRepository:
             """,
             (new_status.value, started_at, completed_at, run_id, expected.value),
         )
-        try:
-            return cursor.rowcount
-        finally:
-            await cursor.close()
 
     async def _require_input_entity(self, investigation_id: str, input_entity_id: str) -> None:
-        cursor = await self._database.connection.execute(
-            """
-            SELECT entities.investigation_id
-            FROM entities
-            JOIN investigations ON investigations.id = entities.investigation_id
-            WHERE entities.id = ? AND entities.investigation_id = ?
-            """,
-            (input_entity_id, investigation_id),
-        )
-        try:
-            row = await cursor.fetchone()
-        finally:
-            await cursor.close()
-        if row is None:
-            raise NotFoundError(
-                f"entity {input_entity_id} does not exist in investigation {investigation_id}"
-            )
+        await require_input_entity(self._database, investigation_id, input_entity_id)
 
 
 def _bounded_log(log: str) -> str:
