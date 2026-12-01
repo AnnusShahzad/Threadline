@@ -225,6 +225,10 @@ elif mode == "host_property":
         }],
         "edges": [],
     }))
+elif mode == "entities_not_array":
+    print(json.dumps({"entities": "not a list", "edges": []}))
+elif mode == "edge_not_object":
+    print(json.dumps({"entities": [], "edges": ["not an object"]}))
 else:
     print(json.dumps({
         "entities": [{
@@ -721,6 +725,39 @@ async def test_declared_property_data_types_are_enforced(
             )
             assert observed.properties == properties
             return
+
+        assert finished.status is RunStatus.FAILED
+        assert finished.error_code == "invalid_result"
+        snapshot = await GraphRepository(database).load_graph_snapshot(investigation.id)
+        assert {entity.value for entity in snapshot.entities} == {"seed.example"}
+        assert snapshot.observations == ()
+    finally:
+        await database.close()
+
+
+@pytest.mark.parametrize("mode", ["entities_not_array", "edge_not_object"])
+async def test_wrong_json_shape_leaves_the_graph_unchanged(
+    paths: Paths,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+) -> None:
+    _write_plugin(tmp_path / "fake")
+    registry = await _registry(tmp_path)
+    database = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(database).create("Shape test")
+        source = await GraphRepository(database).add_entity(
+            investigation.id, "domain", "seed.example"
+        )
+        secret_store = MemorySecretStore()
+        secret_store.set("fake.api_key", "secret-value")
+        runner = TransformRunner(registry, SourceRateLimiter(0.0))
+        service = await _service(database, registry, secret_store, runner)
+        monkeypatch.setenv("FAKE_MODE", mode)
+
+        run = await service.start_run(investigation.id, source.id, "domain_to_record")
+        finished = await _wait_for_run(RunRepository(database), run.id)
 
         assert finished.status is RunStatus.FAILED
         assert finished.error_code == "invalid_result"
