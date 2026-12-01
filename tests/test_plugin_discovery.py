@@ -214,6 +214,123 @@ async def test_plugin_may_not_run_through_a_shell(tmp_path: Path) -> None:
     assert "shell" in registry.plugins[0].reason
 
 
+def _conflicting_script(plugin_id: str, entity_type_id: str, transform_id: str) -> str:
+    """A plugin that claims one entity type and one transform by name."""
+    return f"""
+import json
+import sys
+
+if "--describe" not in sys.argv:
+    raise SystemExit("describe only")
+
+print(json.dumps({{
+    "plugin_id": "{plugin_id}",
+    "version": "1.0.0",
+    "entities": [{{
+        "type_id": "{entity_type_id}",
+        "label": "Shared Record",
+        "category": "Network",
+        "icon": "server",
+        "property_specs": [],
+    }}],
+    "transforms": [{{
+        "transform_id": "{transform_id}",
+        "label": "Shared Transform",
+        "source_id": "shared_source",
+        "input_type_ids": ["domain"],
+        "output_type_ids": ["{entity_type_id}"],
+        "timeout_seconds": 10,
+        "settings": [],
+    }}],
+    "settings": [],
+}}))
+"""
+
+
+@pytest.mark.parametrize("shared", ["shared_record", "domain"])
+async def test_two_plugins_cannot_register_the_same_entity_type(
+    tmp_path: Path, shared: str
+) -> None:
+    for plugin_id in ("alpha", "beta"):
+        _write_plugin(
+            tmp_path / plugin_id,
+            _manifest(plugin_id),
+            script=_conflicting_script(plugin_id, shared, f"{plugin_id}_transform"),
+        )
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    records = {record.plugin_id: record for record in registry.plugins}
+    assert records["alpha"].enabled is False
+    assert records["beta"].enabled is False
+    assert "already registered" in records["alpha"].reason
+    assert registry.find_entity_type(shared) is None or shared == "domain"
+    assert registry.find_transform("alpha_transform") is None
+
+
+async def test_two_plugins_cannot_register_the_same_transform(tmp_path: Path) -> None:
+    for plugin_id in ("alpha", "beta"):
+        _write_plugin(
+            tmp_path / plugin_id,
+            _manifest(plugin_id),
+            script=_conflicting_script(plugin_id, f"{plugin_id}_record", "shared_transform"),
+        )
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    records = {record.plugin_id: record for record in registry.plugins}
+    assert records["alpha"].enabled is False
+    assert records["beta"].enabled is False
+    assert "duplicate transform id" in records["alpha"].reason
+    assert registry.find_transform("shared_transform") is None
+
+
+async def test_a_disabled_plugin_does_not_become_a_synthetic_duplicate(
+    tmp_path: Path,
+) -> None:
+    """One valid plugin and one that fails discovery keep each other independent."""
+    _write_plugin(tmp_path / "valid", _manifest())
+    broken = _write_plugin(tmp_path / "broken", _manifest("broken"))
+    (broken / "plugin.py").write_text("raise SystemExit('describe failed')", encoding="utf-8")
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    valid = registry.find_plugin("demo")
+    broken_record = registry.find_plugin("broken")
+    assert valid is not None and valid.enabled
+    assert broken_record is not None and not broken_record.enabled
+    assert registry.find_entity_type("demo_record") is not None
+
+
+async def test_a_disabled_plugin_does_not_disable_a_healthy_one(tmp_path: Path) -> None:
+    """A plugin lost to a conflict must not drag an unrelated plugin down with it.
+
+    Every conflict detector counts only what enabled plugins claim. Here the two
+    "dup" folders lose on a duplicate plugin id and declare one entity type and
+    one transform id each; "solo" reuses both. Because the dup folders are
+    already out, nothing counts them and solo keeps what it declares.
+    """
+    for folder in ("dup_a", "dup_b"):
+        _write_plugin(
+            tmp_path / folder,
+            _manifest("dup"),
+            script=_conflicting_script("dup", "ghost_record", "ghost_transform"),
+        )
+    _write_plugin(
+        tmp_path / "solo",
+        _manifest("solo"),
+        script=_conflicting_script("solo", "ghost_record", "ghost_transform"),
+    )
+
+    registry = build_registry(await discover_plugins(tmp_path))
+
+    records = {record.plugin_id: record for record in registry.plugins}
+    assert records["solo"].enabled is True
+    assert records["solo"].reason is None
+    assert registry.find_transform("ghost_transform") is not None
+    assert registry.find_entity_type("ghost_record") is not None
+
+
 @pytest.mark.parametrize("missing_dir", [Path("/nonexistent/plugins")])
 async def test_missing_plugin_directory_is_not_an_error(tmp_path: Path, missing_dir: Path) -> None:
     registry = build_registry(await discover_plugins(missing_dir))
