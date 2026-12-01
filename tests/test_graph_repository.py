@@ -18,6 +18,7 @@ from threadline.domain import (
     TransformRun,
 )
 from threadline.domain.errors import ConflictError, NotFoundError, ValidationError
+from threadline.entities.builtin import normalize_value
 from threadline.plugins.registry import PluginRegistry, PluginRegistryStore
 from threadline.services.graph_service import GraphService
 from threadline.storage.database import Database, open_database
@@ -628,6 +629,29 @@ async def test_graph_service_rename_normalizes_value(paths: Paths) -> None:
             await service.rename_entity("missing-entity", "anything.example")
     finally:
         await connection.close()
+
+
+@pytest.mark.parametrize(
+    ("type_id", "value", "expected"),
+    [
+        ("domain", "  Example.COM  ", "example.com"),
+        ("email_address", "  USER@Example.COM ", "user@example.com"),
+        # Only the scheme and host fold case; a path keeps what the analyst typed.
+        ("url", "https://EXAMPLE.com/Path?q=A#Frag", "https://example.com/Path?q=A#Frag"),
+        ("url", "  https://example.com  ", "https://example.com"),
+        ("url", "not a url", "not a url"),
+        # An unparseable address keeps its text rather than being rewritten.
+        ("ipv4_address", "  192.168.01.1 ", "192.168.01.1"),
+        ("ipv4_address", "999.1.1.1", "999.1.1.1"),
+        ("ipv6_address", "  2001:0DB8::1 ", "2001:db8::1"),
+        ("ipv6_address", "::zzzz", "::zzzz"),
+        ("person", "  Ada   Lovelace ", "Ada Lovelace"),
+        ("username", "  handle  ", "handle"),
+        ("plugin_declared", "  Mixed Case  ", "Mixed Case"),
+    ],
+)
+def test_builtin_normalizers_canonicalise_values(type_id: str, value: str, expected: str) -> None:
+    assert normalize_value(type_id, value) == expected
 
 
 def _transform_candidates(
