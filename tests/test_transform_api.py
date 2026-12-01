@@ -15,6 +15,7 @@ from threadline.storage.secret_store import MemorySecretStore
 
 PLUGIN_SOURCE = """
 import json
+import os
 import sys
 
 if "--describe" in sys.argv:
@@ -37,15 +38,28 @@ if "--describe" in sys.argv:
 
 request = json.load(sys.stdin)
 entity = request["entity"]
-print(json.dumps({
-    "entities": [{
-        "ref": "e1",
-        "type_id": "domain",
-        "value": "found.example",
-        "properties": {"observed_from": entity["value"]},
-    }],
-    "edges": [{"source_ref": "e1", "target_ref": "input", "label": "resolves_to"}],
-}))
+count = int(os.environ.get("FAKE_RESULT_ROWS", "1"))
+edge_rows = int(os.environ.get("FAKE_RESULT_EDGE_ROWS", "1"))
+if count == 0:
+    print(json.dumps({"entities": [], "edges": []}))
+    raise SystemExit(0)
+entities = [{
+    "ref": "e1",
+    "type_id": "domain",
+    "value": "found.example",
+    "properties": {"observed_from": entity["value"]},
+}]
+entities += [{
+    "ref": f"e{index}",
+    "type_id": "domain",
+    "value": f"found-{index}.example",
+} for index in range(2, count + 1)]
+edges = [{"source_ref": "e1", "target_ref": "input", "label": "resolves_to"}]
+edges += [
+    {"source_ref": "e1", "target_ref": f"e{index}", "label": "sibling"}
+    for index in range(2, edge_rows + 1)
+]
+print(json.dumps({"entities": entities, "edges": edges}))
 """
 
 MANIFEST = {
@@ -106,6 +120,63 @@ def test_http_pivot_creates_a_graph_with_provenance(paths: Paths) -> None:
         assert plugins.status_code == 200
         assert [item["id"] for item in plugins.json()["plugins"]] == ["fake"]
         assert plugins.json()["plugins"][0]["enabled"] is True
+
+
+def test_run_counts_report_entities_and_edges_separately(
+    paths: Paths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_RESULT_ROWS", "3")
+    monkeypatch.setenv("FAKE_RESULT_EDGE_ROWS", "2")
+    _write_plugin(paths.plugins_dir)
+
+    with TestClient(create_app(paths)) as client:
+        created = client.post("/api/investigations", json={"title": "Count test"})
+        investigation_id = created.json()["id"]
+        entity = client.post(
+            f"/api/investigations/{investigation_id}/entities",
+            json={"type": "domain", "value": "seed.example"},
+        )
+        entity_id = entity.json()["id"]
+
+        started = client.post(
+            "/api/transform-runs",
+            json={
+                "investigation_id": investigation_id,
+                "entity_id": entity_id,
+                "transform_id": "domain_to_domain",
+            },
+        )
+        run = _wait_for_run(client, started.json()["run_id"])
+
+        assert run["status"] == "succeeded", run
+        assert run["entity_count"] == 3
+        assert run["edge_count"] == 2
+
+    # A run that returns nothing must report no observations at all.
+    monkeypatch.setenv("FAKE_RESULT_ROWS", "0")
+
+    with TestClient(create_app(paths)) as client:
+        created = client.post("/api/investigations", json={"title": "Empty test"})
+        investigation_id = created.json()["id"]
+        entity = client.post(
+            f"/api/investigations/{investigation_id}/entities",
+            json={"type": "domain", "value": "seed.example"},
+        )
+        entity_id = entity.json()["id"]
+
+        started = client.post(
+            "/api/transform-runs",
+            json={
+                "investigation_id": investigation_id,
+                "entity_id": entity_id,
+                "transform_id": "domain_to_domain",
+            },
+        )
+        run = _wait_for_run(client, started.json()["run_id"])
+
+        assert run["status"] == "succeeded", run
+        assert run["entity_count"] == 0
+        assert run["edge_count"] == 0
 
 
 def _wait_for_run(client: TestClient, run_id: str) -> dict[str, object]:
