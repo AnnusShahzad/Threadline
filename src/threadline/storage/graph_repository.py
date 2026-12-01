@@ -238,26 +238,6 @@ class GraphRepository:
                     )
             return canonical
 
-    async def get_edge(self, edge_id: str) -> Edge:
-        """Return one canonical edge."""
-        async with self._database.read():
-            cursor = await self._database.connection.execute(
-                """
-                SELECT id, investigation_id, source_id, target_id, label,
-                       properties, transform, created_at
-                FROM edges
-                WHERE id = ?
-                """,
-                (edge_id,),
-            )
-            try:
-                row = await cursor.fetchone()
-            finally:
-                await cursor.close()
-        if row is None:
-            raise NotFoundError(f"edge {edge_id} does not exist")
-        return edge_from_row(row)
-
     async def list_edges(self, investigation_id: str) -> list[Edge]:
         """List canonical edges for one investigation."""
         async with self._database.read():
