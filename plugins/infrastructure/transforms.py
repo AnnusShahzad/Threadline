@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -25,6 +26,7 @@ from threadline_sdk import (
 )
 
 RDAP_BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json"
+DNSDUMPSTER_URL = "https://dnsdumpster.com/htmld/"
 USER_AGENT = "Threadline/0.1 (local OSINT tool)"
 MAX_SUBDOMAINS = 200
 MAX_RECORDS_PER_TYPE = 50
@@ -351,24 +353,45 @@ def _rdap_status(payload: dict[str, Any]) -> str:
 
 
 def _dnsdumpster_subdomains(domain: str) -> list[str]:
-    """Return host names from the unofficial DNSdumpster source."""
+    """Return host names from the unofficial DNSdumpster HTML endpoint."""
 
     try:
-        from dnsdumpster.DNSDumpsterAPI import DNSDumpsterAPI, DNSDumpsterAPIError
+        import httpx
     except ModuleNotFoundError as error:  # pragma: no cover - depends on host env
-        raise PluginExecutionError("dnsdumpster is required for subdomain discovery") from error
+        raise PluginExecutionError("httpx is required for HTTP sources") from error
     try:
-        report = DNSDumpsterAPI().search(domain)
-    except DNSDumpsterAPIError:
-        raise PluginExecutionError("dnsdumpster could not be queried") from None
-    records = report.get("dns_records") if isinstance(report, dict) else None
-    if not isinstance(records, dict) or not isinstance(records.get("dns"), list):
+        with (
+            httpx.Client(timeout=MAX_REQUEST_SECONDS, headers={"User-Agent": USER_AGENT}) as client,
+            client.stream(
+                "POST",
+                DNSDUMPSTER_URL,
+                data={"target": domain},
+                headers={"HX-Request": "true", "Referer": "https://dnsdumpster.com/"},
+            ) as response,
+        ):
+            if response.status_code >= 400:
+                raise PluginExecutionError(f"dnsdumpster answered with HTTP {response.status_code}")
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise PluginExecutionError(
+                        f"dnsdumpster returned more than {MAX_RESPONSE_BYTES} bytes"
+                    )
+    except httpx.HTTPError:
+        raise PluginExecutionError("dnsdumpster could not be reached") from None
+    return _dnsdumpster_hosts(body.decode("utf-8", errors="replace"))
+
+
+def _dnsdumpster_hosts(html: str) -> list[str]:
+    """Return the host column of the A records table in one HTML answer."""
+
+    if "Invalid domain" in html:
+        raise PluginExecutionError("dnsdumpster rejected the domain")
+    if 'id="a_rec_table"' not in html:
         raise PluginExecutionError("dnsdumpster returned an unexpected payload")
-    hosts: list[str] = []
-    for record in records["dns"]:
-        if isinstance(record, dict) and isinstance(record.get("host"), str):
-            hosts.append(record["host"])
-    return hosts
+    table = html.split('id="a_rec_table"', 1)[1].split("</table>", 1)[0]
+    return [host.strip().lower() for host in re.findall(r"<tr>\s*<td>([^<]+)</td>", table)]
 
 
 class DomainToSubdomains(Transform):

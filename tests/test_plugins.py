@@ -413,6 +413,20 @@ def test_subdomains_exclude_the_apex_and_cap_output(
     assert {edge.label for edge in result.edges} == {"has_subdomain"}
 
 
+def test_dnsdumpster_hosts_read_only_the_a_records_table(infrastructure: ModuleType) -> None:
+    """The host column of the A records table yields candidates, lowercased."""
+
+    html = (
+        '<table id="a_rec_table"><thead><tr><th>Host</th></tr></thead><tbody>'
+        "<tr><td>www.example.com</td><td>1.2.3.4</td></tr>"
+        "<tr><td>API.Example.COM</td><td>5.6.7.8</td></tr>"
+        "</tbody></table>"
+        '<table id="mx_rec_table"><tr><td>mail.example.com</td></tr></table>'
+    )
+
+    assert infrastructure._dnsdumpster_hosts(html) == ["www.example.com", "api.example.com"]
+
+
 def test_oversized_source_body_is_rejected(infrastructure: ModuleType) -> None:
     """A source body larger than the cap fails instead of filling memory."""
 
