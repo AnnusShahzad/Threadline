@@ -379,7 +379,7 @@ class DomainToSubdomains(Transform):
     input_type_ids = ("domain",)
     output_type_ids = ("domain",)
     source_id = "dnsdumpster"
-    timeout_seconds = 60
+    timeout_seconds = 30
 
     def run(self, request: TransformRequest, settings: Mapping[str, str]) -> TransformResult:
         """Return subdomains DNSdumpster knows for the requested domain."""
