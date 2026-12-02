@@ -24,7 +24,6 @@ from threadline_sdk import (
     TransformResult,
 )
 
-CRTSH_URL = "https://crt.sh/"
 RDAP_BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json"
 USER_AGENT = "Threadline/0.1 (local OSINT tool)"
 MAX_SUBDOMAINS = 200
@@ -32,8 +31,6 @@ MAX_RECORDS_PER_TYPE = 50
 MAX_ADDRESSES = 50
 MAX_REQUEST_SECONDS = 12
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-CRTSH_BUDGET_SECONDS = 28
-CRTSH_REQUEST_SECONDS = 6
 DNS_BUDGET_SECONDS = 18
 DNS_QUERY_CAP_SECONDS = 10
 DNS_ATTEMPT_SECONDS = 4
@@ -353,43 +350,49 @@ def _rdap_status(payload: dict[str, Any]) -> str:
     return ", ".join(values)
 
 
+def _dnsdumpster_subdomains(domain: str) -> list[str]:
+    """Return host names from the unofficial DNSdumpster source."""
+
+    try:
+        from dnsdumpster.DNSDumpsterAPI import DNSDumpsterAPI, DNSDumpsterAPIError
+    except ModuleNotFoundError as error:  # pragma: no cover - depends on host env
+        raise PluginExecutionError("dnsdumpster is required for subdomain discovery") from error
+    try:
+        report = DNSDumpsterAPI().search(domain)
+    except DNSDumpsterAPIError:
+        raise PluginExecutionError("dnsdumpster could not be queried") from None
+    records = report.get("dns_records") if isinstance(report, dict) else None
+    if not isinstance(records, dict) or not isinstance(records.get("dns"), list):
+        raise PluginExecutionError("dnsdumpster returned an unexpected payload")
+    hosts: list[str] = []
+    for record in records["dns"]:
+        if isinstance(record, dict) and isinstance(record.get("host"), str):
+            hosts.append(record["host"])
+    return hosts
+
+
 class DomainToSubdomains(Transform):
-    """Find subdomains of one domain in certificate transparency logs."""
+    """Find subdomains of one domain through the unofficial DNSdumpster API."""
 
     transform_id = "domain_to_subdomains"
-    label = "Domain to Subdomains (crt.sh)"
+    label = "Domain to Subdomains (DNSdumpster)"
     input_type_ids = ("domain",)
     output_type_ids = ("domain",)
-    source_id = "crt.sh"
-    timeout_seconds = 30
+    source_id = "dnsdumpster"
+    timeout_seconds = 60
 
     def run(self, request: TransformRequest, settings: Mapping[str, str]) -> TransformResult:
-        """Return every subdomain crt.sh knows for the requested domain."""
+        """Return subdomains DNSdumpster knows for the requested domain."""
 
         domain = _normalize_domain(request.entity.value)
-        entries = _get_json(
-            CRTSH_URL,
-            {"q": f"%.{domain}", "output": "json"},
-            "crt.sh",
-            time.monotonic() + CRTSH_BUDGET_SECONDS,
-            request_seconds=CRTSH_REQUEST_SECONDS,
-        )
-        if not isinstance(entries, list):
-            raise PluginExecutionError("crt.sh returned an unexpected payload")
-
         names: list[str] = []
         seen: set[str] = set()
-        for entry in entries:
-            if not isinstance(entry, dict):
+        for candidate in _dnsdumpster_subdomains(domain):
+            name = _normalize_subdomain(candidate, domain)
+            if name is None or name in seen:
                 continue
-            for candidate in str(entry.get("name_value", "")).splitlines():
-                name = _normalize_subdomain(candidate, domain)
-                if name is None or name in seen:
-                    continue
-                seen.add(name)
-                names.append(name)
-                if len(names) >= MAX_SUBDOMAINS:
-                    break
+            seen.add(name)
+            names.append(name)
             if len(names) >= MAX_SUBDOMAINS:
                 break
 

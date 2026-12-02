@@ -1,10 +1,10 @@
 # Threadline Security Use Cases
 
-Threadline is a local graph tool for public-source investigations. Start with a domain or IP address, run a transform to collect related data, and keep each result connected to the entity that produced it. The graph shows how domains, addresses, DNS records, registrations, and exposed services relate. It also records which transform and source produced each observation. Threadline does not make a decision or issue a verdict. It gives an analyst a clearer way to collect, connect, and review evidence. The current six transforms cover certificate transparency, DNS, RDAP, and Shodan.
+Threadline is a local graph tool for public-source investigations. Start with a domain or IP address, run a transform to collect related data, and keep each result connected to the entity that produced it. The graph shows how domains, addresses, DNS records, registrations, and exposed services relate. It also records which transform and source produced each observation. Threadline does not make a decision or issue a verdict. It gives an analyst a clearer way to collect, connect, and review evidence. The current six transforms cover DNSdumpster, DNS, RDAP, and Shodan.
 
 ## Shipped transforms
 
-- **Domain to Subdomains:** Reads crt.sh and adds certificate names with `has_subdomain` edges.
+- **Domain to Subdomains:** Reads the unofficial DNSdumpster API and adds host names with `has_subdomain` edges.
 - **Domain to DNS Records:** Reads MX, NS, and TXT records through the system resolver.
 - **Domain to IP Addresses:** Reads A and AAAA records and connects the domain with `resolves_to` edges.
 - **IP to Reverse DNS:** Reads a PTR record for a selected address.

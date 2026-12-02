@@ -396,14 +396,15 @@ def test_shodan_brackets_an_ipv6_service_value(shodan: ModuleType) -> None:
     assert result.entities[0].value == "[2606:2800:220:1::1]:443"
 
 
-def test_subdomains_exclude_the_apex_and_cap_output(infrastructure: ModuleType) -> None:
+def test_subdomains_exclude_the_apex_and_cap_output(
+    infrastructure: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The apex never becomes a subdomain, and the output stays bounded."""
 
-    entries = [
-        {"name_value": f"host{i}.example.com\nexample.com"}
-        for i in range(infrastructure.MAX_SUBDOMAINS + 50)
-    ]
-    infrastructure._get_json = lambda *args, **kwargs: entries  # type: ignore[assignment]
+    hosts = [f"host{i}.example.com" for i in range(infrastructure.MAX_SUBDOMAINS + 50)]
+    monkeypatch.setattr(
+        infrastructure, "_dnsdumpster_subdomains", lambda domain: hosts + ["example.com"]
+    )
     result = infrastructure.DomainToSubdomains().run(request_for("example.com"), {})
 
     assert len(result.entities) == infrastructure.MAX_SUBDOMAINS

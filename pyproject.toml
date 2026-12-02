@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "aiosqlite>=0.20",
+    "dnsdumpster>=0.11.0",
     "dnspython>=2.7",
     "fastapi>=0.115",
     "httpx>=0.27",

@@ -104,7 +104,7 @@ The built-in plugins expose these transforms:
 
 | Transform | Source | API key |
 | --- | --- | --- |
-| Domain to Subdomains | crt.sh | No |
+| Domain to Subdomains | DNSdumpster | No |
 | Domain to DNS Records | system resolver | No |
 | Domain to IP Addresses | system resolver | No |
 | Domain to RDAP Registration | public RDAP | No |

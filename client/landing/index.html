@@ -112,11 +112,11 @@
             <div class="pane">
               <p class="pane__name">transforms/domain_to_subdomains/manifest.json</p>
               <pre class="pane__code">{
-  "name": "Domain to Subdomains (crt.sh)",
+  "name": "Domain to Subdomains (DNSdumpster)",
   "input_type": "Domain",
   "output_types": ["Domain"],
   "requires_api_key": false,
-  "timeout_seconds": 30,
+  "timeout_seconds": 60,
   "command": ["python", "run.py"]
 }</pre>
             </div>
@@ -127,7 +127,7 @@
   {"type": "Edge", "source": "example.com",
    "target": "www.example.com",
    "label": "Subdomain of",
-   "transform": "Domain to Subdomains (crt.sh)"}
+   "transform": "Domain to Subdomains (DNSdumpster)"}
 ]</pre>
             </div>
           </div>
@@ -165,17 +165,17 @@
                 <text x="612" y="346">example.org</text>
                 <rect x="600" y="390" width="220" height="40" />
                 <text x="612" y="416">93.184.216.34</text>
-                <text class="map__edge" x="840" y="64">crt.sh</text>
-                <text class="map__edge" x="840" y="134">crt.sh</text>
+                <text class="map__edge" x="840" y="64">DNSdumpster</text>
+                <text class="map__edge" x="840" y="134">DNSdumpster</text>
                 <text class="map__edge" x="840" y="204">DNS</text>
                 <text class="map__edge" x="840" y="274">WHOIS</text>
                 <text class="map__edge" x="840" y="344">Email to Domain</text>
                 <text class="map__edge" x="840" y="414">Domain to IP</text>
               </svg>
             </div>
-            <div class="map-text" aria-hidden="true"><div>example.com                         seed</div><div>  +-- www.example.com               selected</div><div>        +-- 93.184.216.34           A record</div><div>  +-- ns1.example.com               DNS</div><div>  +-- admin@example.com             WHOIS</div><div>  +-- example.org                   Email to Domain</div><div><span class="field__key">selected</span>   www.example.com</div><div><span class="field__key">in</span>       Subdomain of</div><div><span class="field__key">from</span>     example.com</div><div><span class="field__key">out</span>      A record -&gt; 93.184.216.34</div><div><span class="field__key">via</span>      crt.sh</div></div>
+            <div class="map-text" aria-hidden="true"><div>example.com                         seed</div><div>  +-- www.example.com               selected</div><div>        +-- 93.184.216.34           A record</div><div>  +-- ns1.example.com               DNS</div><div>  +-- admin@example.com             WHOIS</div><div>  +-- example.org                   Email to Domain</div><div><span class="field__key">selected</span>   www.example.com</div><div><span class="field__key">in</span>       Subdomain of</div><div><span class="field__key">from</span>     example.com</div><div><span class="field__key">out</span>      A record -&gt; 93.184.216.34</div><div><span class="field__key">via</span>      DNSdumpster</div></div>
             <ul class="legend">
-              <li>Subdomains from crt.sh</li>
+              <li>Subdomains from DNSdumpster</li>
               <li>Name servers from DNS</li>
               <li>Registrant from WHOIS</li>
               <li>example.org from Email to Domain</li>
@@ -202,7 +202,7 @@
             <dl>
               <dt>Type</dt><dd>Domain</dd>
               <dt>Value</dt><dd>www.example.com</dd>
-              <dt>Found by</dt><dd>Domain to Subdomains (crt.sh)</dd>
+              <dt>Found by</dt><dd>Domain to Subdomains (DNSdumpster)</dd>
               <dt>Edges</dt><dd>Subdomain of, A record</dd>
             </dl>
           </div>

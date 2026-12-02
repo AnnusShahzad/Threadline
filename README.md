@@ -117,7 +117,7 @@ example.
 
 | Transform | Source | Key required |
 | --- | --- | --- |
-| Domain to Subdomains | crt.sh | no |
+| Domain to Subdomains | DNSdumpster | no |
 | Domain to DNS Records | system resolver | no |
 | Domain to IP Addresses | system resolver | no |
 | IP to Reverse DNS | system resolver | no |

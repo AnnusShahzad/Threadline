@@ -53,7 +53,7 @@ The menu only offers transforms that accept the selected entity type.
 
 | Transform | Source | What it adds |
 | --- | --- | --- |
-| Domain to Subdomains | crt.sh | `Domain` nodes for names in certificate logs, joined by `has_subdomain` |
+| Domain to Subdomains | DNSdumpster | `Domain` nodes for host names in DNSdumpster records, joined by `has_subdomain` |
 | Domain to DNS Records | system resolver | `DNSRecord` nodes for MX, NS, and TXT records, joined by `has_dns_record` |
 | Domain to IP Addresses | system resolver | `IPv4Address` and `IPv6Address` nodes, joined by `resolves_to` |
 | Domain to RDAP Registration | public RDAP | A `RegistrationRecord` node with registrar, handle, status, and nameservers |
