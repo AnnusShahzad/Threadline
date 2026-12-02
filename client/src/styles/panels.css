@@ -137,31 +137,19 @@
   color: var(--text-muted);
 }
 
+.palette__hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
 .palette__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: var(--space-1);
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.palette__type {
-  display: block;
-  width: 100%;
-  min-height: 32px;
-  padding: var(--space-1) var(--space-2);
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-small);
-  text-align: left;
-  cursor: pointer;
-}
-
-.palette__type:hover {
-  background: var(--surface-hover);
-}
-
-.palette__type[aria-expanded="true"] {
-  background: var(--accent-soft);
-  color: var(--text-primary);
 }
 
 .palette__add {

@@ -118,7 +118,18 @@ class GraphRepository:
 
     async def rename_entity(self, entity_id: str, value: str) -> Entity:
         """Rename one canonical entity and keep its analyst properties."""
-        clean_value = require_text(value, "entity value")
+        return await self.update_entity(entity_id, value=value)
+
+    async def update_entity(
+        self,
+        entity_id: str,
+        *,
+        value: str | None = None,
+        properties: Mapping[str, JSONValue] | None = None,
+    ) -> Entity:
+        """Change an entity's value and/or analyst properties."""
+        clean_value = None if value is None else require_text(value, "entity value")
+        clean_properties = None if properties is None else dict(properties)
         async with self._database.transaction():
             row = await self._database.fetch_one(
                 """
@@ -131,29 +142,37 @@ class GraphRepository:
             if row is None:
                 raise NotFoundError(f"entity {entity_id} does not exist")
             entity = entity_from_row(row)
-            existing_id = await self._entity_id_by_identity(
-                entity.investigation_id, entity.type, clean_value
-            )
-            if existing_id is not None and existing_id != entity.id:
-                raise ConflictError(
-                    f"entity {entity.type} {clean_value} already exists in this investigation"
+            next_value = entity.value if clean_value is None else clean_value
+            next_properties = entity.properties if clean_properties is None else clean_properties
+            if clean_value is not None:
+                existing_id = await self._entity_id_by_identity(
+                    entity.investigation_id, entity.type, clean_value
                 )
+                if existing_id is not None and existing_id != entity.id:
+                    raise ConflictError(
+                        f"entity {entity.type} {clean_value} already exists in this investigation"
+                    )
+            encoded_properties = encode_properties(next_properties)
+            # Analyst photos arrive as data URLs; keep the SQLite row bounded.
+            if len(encoded_properties) > 2_000_000:
+                raise ValidationError("entity properties are too large")
             try:
                 await self._database.connection.execute(
-                    "UPDATE entities SET value = ? WHERE id = ?", (clean_value, entity.id)
+                    "UPDATE entities SET value = ?, properties = ? WHERE id = ?",
+                    (next_value, encoded_properties, entity.id),
                 )
             except aiosqlite.IntegrityError as error:
                 if error.sqlite_errorname == SQLITE_CONSTRAINT_UNIQUE:
                     raise ConflictError(
-                        f"entity {entity.type} {clean_value} already exists in this investigation"
+                        f"entity {entity.type} {next_value} already exists in this investigation"
                     ) from error
                 raise
             return Entity(
                 id=entity.id,
                 investigation_id=entity.investigation_id,
                 type=entity.type,
-                value=clean_value,
-                properties=entity.properties,
+                value=next_value,
+                properties=next_properties,
                 created_at=entity.created_at,
             )
 

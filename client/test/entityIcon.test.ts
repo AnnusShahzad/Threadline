@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { entityIconDataUrl } from "../src/graph/entityIcon.ts";
+import { entityIconDataUrl, personPhotoUrl } from "../src/graph/entityIcon.ts";
 
 const username = (properties: Record<string, string>) => ({ type: "username", properties });
 
@@ -9,6 +9,22 @@ test("username icons prefer the platform brand", () => {
   const svg = decodeURIComponent(url);
   assert.ok(svg.includes("<title>GitHub</title>"));
   assert.ok(svg.includes(`fill="#a78bfa"`));
+});
+
+test("person photos are used only when they are data URLs", () => {
+  const photo = "data:image/png;base64,AAA";
+  assert.equal(personPhotoUrl({ type: "person", properties: { image: photo } }), photo);
+  assert.equal(personPhotoUrl({ type: "person", properties: {} }), null);
+  assert.equal(personPhotoUrl({ type: "person", properties: { image: "https://x/y" } }), null);
+  assert.equal(personPhotoUrl({ type: "domain", properties: { image: photo } }), null);
+});
+
+test("brand icons carry explicit dimensions for canvas rendering", () => {
+  const svg = decodeURIComponent(
+    entityIconDataUrl(username({ platform: "github" }), "at-sign", "#a78bfa"),
+  );
+  assert.ok(svg.includes('width="24"'));
+  assert.ok(svg.includes('height="24"'));
 });
 
 test("an unknown platform falls back to the entity type icon", () => {

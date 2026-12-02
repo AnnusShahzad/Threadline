@@ -4,7 +4,7 @@ import { useApp } from "../state/AppContext";
 import { GraphAdapter } from "./cytoscapeAdapter";
 import { readEntityDrag } from "./entityDrag";
 import { colourForCategory } from "./icons";
-import { entityIconDataUrl } from "./entityIcon";
+import { entityIconDataUrl, personPhotoUrl } from "./entityIcon";
 
 export type ContextMenuTarget = {
   entityId: string;
@@ -58,7 +58,7 @@ export function GraphCanvas({
         if (entity === undefined) {
           return;
         }
-        setEditor({ mode: "rename", entity });
+        setEditor({ mode: "edit", entity });
       },
     });
     adapter.mount(container);
@@ -91,9 +91,11 @@ export function GraphCanvas({
     const entities = state.graph.entities.map((entity) => {
       const type = typeById.get(entity.type);
       const colour = colourForCategory(type?.category ?? "");
+      const iconUrl =
+        personPhotoUrl(entity) ?? entityIconDataUrl(entity, type?.icon, colour);
       return {
         entity,
-        iconUrl: entityIconDataUrl(entity, type?.icon, colour),
+        iconUrl,
         colour,
         dimmed: filtering && !matchingIds.has(entity.id),
         highlighted: highlighted.has(entity.id),
@@ -196,7 +198,7 @@ export function GraphCanvas({
               adapterRef.current?.setEntityPosition(entity.id, editorPosition);
             }
           }}
-          onRenamed={(entity) => {
+          onUpdated={(entity) => {
             setEditor(null);
             commands.select([entity.id], []);
           }}

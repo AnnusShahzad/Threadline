@@ -124,7 +124,13 @@ export class GraphAdapter {
       container,
       elements: [],
       style: buildStyle(),
-      layout: { name: "grid" },
+      layout: {
+        name: "grid",
+        padding: 60,
+        avoidOverlap: true,
+        nodeDimensionsIncludeLabels: true,
+        spacingFactor: 2,
+      },
     });
 
     // Token values change with raised-contrast mode; re-apply the graph style.
@@ -538,8 +544,17 @@ export class GraphAdapter {
     if (cy === null) {
       return;
     }
+    // Spacing accounts for wrapped labels, not just the 34px node boxes;
+    // the defaults let labels collide after a layout switch.
     if (layout === "grid") {
-      cy.layout({ name: "grid", animate: false, padding: 60 }).run();
+      cy.layout({
+        name: "grid",
+        animate: false,
+        padding: 60,
+        avoidOverlap: true,
+        nodeDimensionsIncludeLabels: true,
+        spacingFactor: 2,
+      }).run();
       return;
     }
     if (layout === "concentric") {
@@ -549,6 +564,10 @@ export class GraphAdapter {
         padding: 60,
         concentric: (node: NodeSingular) => node.degree(),
         levelWidth: () => 1,
+        minNodeSpacing: 150,
+        spacingFactor: 2,
+        avoidOverlap: true,
+        nodeDimensionsIncludeLabels: true,
       }).run();
       return;
     }
@@ -557,7 +576,8 @@ export class GraphAdapter {
       animate: false,
       padding: 60,
       directed: false,
-      spacingFactor: 1.2,
+      spacingFactor: 2.5,
+      nodeDimensionsIncludeLabels: true,
     }).run();
   }
 

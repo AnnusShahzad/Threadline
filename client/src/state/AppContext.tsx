@@ -34,6 +34,15 @@ import type { GraphHistoryEntry } from "./graphHistory";
 const RUN_POLL_TIMEOUT_MS = 120_000;
 const RUN_POLL_INTERVAL_MS = 500;
 
+/** Human-readable transform name, falling back to its id when the plugin is gone. */
+function transformLabel(plugins: PluginDescriptor[], transformId: string): string {
+  return (
+    plugins
+      .flatMap((plugin) => plugin.transforms)
+      .find((transform) => transform.transform_id === transformId)?.label ?? transformId
+  );
+}
+
 /** Commands the shell, menus, and panels invoke. */
 export type AppCommands = {
   refreshHealth(): Promise<void>;
@@ -45,6 +54,10 @@ export type AppCommands = {
   refreshGraph(): Promise<void>;
   addEntity(typeId: string, value: string, properties?: JsonProperties): Promise<Entity | undefined>;
   renameEntity(entityId: string, value: string): Promise<Entity | undefined>;
+  updateEntity(
+    entityId: string,
+    changes: { value?: string; properties?: JsonProperties },
+  ): Promise<Entity | undefined>;
   deleteEntity(entityId: string): Promise<void>;
   addEdge(
     sourceId: string,
@@ -61,6 +74,7 @@ export type AppCommands = {
   putSetting(settingId: string, value: string): Promise<boolean>;
   deleteSetting(settingId: string): Promise<void>;
   startTransform(transformId: string, entityId: string): Promise<void>;
+  clearTransformError(): void;
   setLayout(layout: LayoutName): void;
   toggleLogs(): void;
   setFilter(typeId: string | null, text: string): void;
@@ -288,6 +302,28 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       } catch (error) {
         fail("Renaming entity", error);
         // The editor shows the API conflict message; the log keeps the failure.
+        throw error;
+      }
+    },
+    [currentEntityValue, fail, log, recordHistory, refreshGraph],
+  );
+
+  const updateEntity = useCallback(
+    async (
+      entityId: string,
+      changes: { value?: string; properties?: JsonProperties },
+    ): Promise<Entity | undefined> => {
+      const before = currentEntityValue(entityId);
+      try {
+        const entity = await api.updateEntity(entityId, changes);
+        if (before !== null && changes.value !== undefined && changes.value !== before) {
+          recordHistory({ kind: "entityRenamed", entityId, before, after: entity.value });
+        }
+        log({ severity: "success", message: `Updated ${entity.type} ${entity.value}` });
+        await refreshGraph();
+        return entity;
+      } catch (error) {
+        fail("Updating entity", error);
         throw error;
       }
     },
@@ -613,6 +649,16 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
         }
         if (run.status === "failed") {
           const reason = run.error_message ?? run.error_code ?? "unknown error";
+          const firstLogLine = run.log.trim().split("\n")[0] ?? "";
+          const cause =
+            run.error_code === "plugin_failed" && firstLogLine !== ""
+              ? firstLogLine.slice(0, 200)
+              : reason;
+          dispatch({
+            kind: "transformError/set",
+            label: transformLabel(stateRef.current.plugins, transformId),
+            message: cause,
+          });
           log({
             severity: run.error_code === "interrupted" ? "warning" : "error",
             message:
@@ -644,11 +690,21 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
           runId: run.id,
         });
       } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        dispatch({
+          kind: "transformError/set",
+          label: transformLabel(stateRef.current.plugins, transformId),
+          message,
+        });
         fail("Running transform", error);
       }
     },
     [fail, loadGraph, log, pollRun],
   );
+
+  const clearTransformError = useCallback(() => {
+    dispatch({ kind: "transformError/clear" });
+  }, []);
 
   const setLayout = useCallback((layout: LayoutName) => {
     dispatch({ kind: "layout/set", layout });
@@ -681,6 +737,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       refreshGraph,
       addEntity,
       renameEntity,
+      updateEntity,
       deleteEntity,
       addEdge,
       deleteEdge,
@@ -692,6 +749,7 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       putSetting,
       deleteSetting,
       startTransform,
+      clearTransformError,
       setLayout,
       toggleLogs,
       setFilter,
@@ -721,6 +779,8 @@ export function AppProvider({ children }: { children: ReactNode }): ReactNode {
       renameEntity,
       renameInvestigation,
       select,
+      updateEntity,
+      clearTransformError,
       setFilter,
       setLayout,
       startTransform,

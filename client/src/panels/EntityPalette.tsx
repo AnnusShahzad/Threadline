@@ -6,12 +6,10 @@ import {
   serializeEntityPayload,
 } from "../graph/entityDrag";
 import { colourForCategory, iconDataUrl } from "../graph/icons";
-import { useApp } from "../state/AppContext";
 import { EntityEditorDialog } from "./EntityEditorDialog";
 
 export type EntityPaletteProps = {
   entityTypes: EntityType[];
-  onAdd(typeId: string, value: string): void;
 };
 
 function categoryLabel(category: string): string {
@@ -20,15 +18,11 @@ function categoryLabel(category: string): string {
   return normalized === "" ? "Other" : normalized.charAt(0).toUpperCase() + normalized.slice(1);
 }
 
-/** Searchable entity palette grouped by category. */
+/** Searchable grid of entity types; double-click or drag one onto the graph. */
 export const EntityPalette = memo(function EntityPalette({
   entityTypes,
-  onAdd,
 }: EntityPaletteProps): React.ReactElement {
-  const { commands } = useApp();
   const [search, setSearch] = useState("");
-  const [value, setValue] = useState("");
-  const [openTypeId, setOpenTypeId] = useState<string | null>(null);
   const [editorTypeId, setEditorTypeId] = useState<string | null>(null);
   const ghostRef = useRef<HTMLElement | null>(null);
 
@@ -49,16 +43,6 @@ export const EntityPalette = memo(function EntityPalette({
     }
     return [...byCategory.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [entityTypes, search]);
-
-  const submit = (typeId: string): void => {
-    const trimmed = value.trim();
-    if (trimmed === "") {
-      return;
-    }
-    onAdd(typeId, trimmed);
-    setValue("");
-    setOpenTypeId(null);
-  };
 
   /** Write the drag payload and show the icon of the dragged type. */
   const startDrag = (event: React.DragEvent<HTMLLIElement>, type: EntityType): void => {
@@ -105,6 +89,7 @@ export const EntityPalette = memo(function EntityPalette({
             onChange={(event) => setSearch(event.target.value)}
           />
         </label>
+        <p className="palette__hint">Double-click a type to add it, or drag it onto the graph.</p>
         {groups.length === 0 ? (
           <p className="panel__empty">No entity types match.</p>
         ) : (
@@ -117,49 +102,24 @@ export const EntityPalette = memo(function EntityPalette({
                     key={type.type_id}
                     className="palette__row"
                     draggable
+                    tabIndex={0}
+                    title="Double-click to add, or drag onto the graph"
+                    onDoubleClick={() => setEditorTypeId(type.type_id)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        setEditorTypeId(type.type_id);
+                      }
+                    }}
                     onDragStart={(event) => startDrag(event, type)}
                     onDragEnd={endDrag}
                   >
-                    <button
-                      type="button"
-                      className="palette__type"
-                      aria-expanded={openTypeId === type.type_id}
-                      onClick={() => {
-                        setOpenTypeId(openTypeId === type.type_id ? null : type.type_id);
-                      }}
-                    >
-                      {type.label}
-                    </button>
-                    <button
-                      type="button"
-                      className="palette__add-button"
-                      aria-label={`Add ${type.label} to graph`}
-                      onClick={() => setEditorTypeId(type.type_id)}
-                    >
-                      Add to graph
-                    </button>
-                    {openTypeId === type.type_id ? (
-                      <form
-                        className="palette__add"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          submit(type.type_id);
-                        }}
-                      >
-                        <label className="field">
-                          {type.label} value
-                          <input
-                            type="text"
-                            value={value}
-                            onChange={(event) => setValue(event.target.value)}
-                            autoFocus
-                          />
-                        </label>
-                        <button type="submit" className="button button--primary">
-                          Add
-                        </button>
-                      </form>
-                    ) : null}
+                    <img
+                      className="palette__icon"
+                      src={iconDataUrl(type.type_id, type.icon, colourForCategory(type.category))}
+                      alt=""
+                    />
+                    <span className="palette__label">{type.label}</span>
                   </li>
                 ))}
               </ul>
@@ -171,10 +131,7 @@ export const EntityPalette = memo(function EntityPalette({
         <EntityEditorDialog
           target={{ mode: "create", typeId: editorTypeId }}
           onClose={() => setEditorTypeId(null)}
-          onCreated={(entity) => {
-            setEditorTypeId(null);
-            commands.select([entity.id], []);
-          }}
+          onCreated={() => setEditorTypeId(null)}
         />
       )}
     </section>

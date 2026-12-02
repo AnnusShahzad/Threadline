@@ -44,10 +44,11 @@ class EntityCreate(BaseModel):
     properties: dict[str, JSONValue] = Field(default_factory=dict)
 
 
-class EntityRename(BaseModel):
-    """Body of an entity rename."""
+class EntityUpdate(BaseModel):
+    """Body of an entity value and property edit."""
 
-    value: str
+    value: str | None = None
+    properties: dict[str, JSONValue] | None = None
 
 
 class EntityResponse(BaseModel):

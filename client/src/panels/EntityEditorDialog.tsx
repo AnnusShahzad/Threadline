@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ApiError } from "../api/client";
-import type { Entity, JsonProperties } from "../api/types";
+import type { Entity, JsonProperties, JsonValue } from "../api/types";
 import { Dialog } from "../app/Dialog";
 import { useApp } from "../state/AppContext";
 import type { UsernamePlatformSelection } from "../platforms";
@@ -8,14 +8,19 @@ import { UsernamePlatformPicker } from "./UsernamePlatformPicker";
 
 export type EntityEditorTarget =
   | { mode: "create"; typeId: string; position?: { x: number; y: number } }
-  | { mode: "rename"; entity: Entity };
+  | { mode: "edit"; entity: Entity };
 
 export type EntityEditorDialogProps = {
   target: EntityEditorTarget;
   onClose(): void;
   onCreated(entity: Entity): void;
-  onRenamed?(entity: Entity): void;
+  onUpdated?(entity: Entity): void;
 };
+
+type PropertyRow = { key: string; value: string };
+
+const IMAGE_PROPERTY = "image";
+const MAX_IMAGE_BYTES = 1024 * 1024;
 
 /** Analyst properties a username carries with its platform identity. */
 function platformProperties(platform: UsernamePlatformSelection | null): JsonProperties {
@@ -27,6 +32,25 @@ function platformProperties(platform: UsernamePlatformSelection | null): JsonPro
     properties.profile_url = platform.profileUrl;
   }
   return properties;
+}
+
+function propertyRows(properties: JsonProperties): PropertyRow[] {
+  return Object.entries(properties).map(([key, value]) => ({
+    key,
+    value: typeof value === "string" ? value : JSON.stringify(value),
+  }));
+}
+
+/** Keep the declared type of an existing property when its text is edited. */
+function coerceValue(raw: string, original: JsonValue | undefined): JsonValue {
+  if (original === true || original === false) {
+    return raw.trim().toLowerCase() === "true";
+  }
+  if (typeof original === "number") {
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : raw;
+  }
+  return raw;
 }
 
 function failureMessage(cause: unknown): string {
@@ -46,7 +70,7 @@ function focusAfterClose(opener: HTMLElement | null): void {
 }
 
 /**
- * Create or rename one entity.
+ * Create an entity or edit an existing one.
  *
  * The dialog owns the write so a dropped entity and a keyboard-added entity
  * travel the same path, platform properties included.
@@ -55,12 +79,15 @@ export function EntityEditorDialog({
   target,
   onClose,
   onCreated,
-  onRenamed,
+  onUpdated,
 }: EntityEditorDialogProps): React.ReactElement {
   const { state, commands } = useApp();
   const typeId = target.mode === "create" ? target.typeId : target.entity.type;
   const type = state.entityTypes.find((item) => item.type_id === typeId);
-  const [value, setValue] = useState(target.mode === "rename" ? target.entity.value : "");
+  const [value, setValue] = useState(target.mode === "create" ? "" : target.entity.value);
+  const [rows, setRows] = useState<PropertyRow[]>(() =>
+    target.mode === "create" ? [] : propertyRows(target.entity.properties),
+  );
   const [platform, setPlatform] = useState<UsernamePlatformSelection | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -73,10 +100,36 @@ export function EntityEditorDialog({
   });
 
   const showPlatform = target.mode === "create" && typeId === "username";
+  const showImage = target.mode === "edit" && typeId === "person";
 
   const close = (): void => {
     focusAfterClose(opener);
     onClose();
+  };
+
+  const setImage = async (file: File | undefined): Promise<void> => {
+    if (file === undefined) {
+      return;
+    }
+    if (!file.type.startsWith("image/")) {
+      setError("Choose an image file.");
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setError("The image must be 1 MB or smaller.");
+      return;
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error ?? new Error("Could not read the image"));
+      reader.readAsDataURL(file);
+    });
+    setRows((current) => [
+      ...current.filter((row) => row.key !== IMAGE_PROPERTY),
+      { key: IMAGE_PROPERTY, value: dataUrl },
+    ]);
+    setError(null);
   };
 
   const submit = async (event: React.FormEvent): Promise<void> => {
@@ -108,13 +161,26 @@ export function EntityEditorDialog({
         onCreated(entity);
         return;
       }
-      const entity = await commands.renameEntity(target.entity.id, trimmed);
+      const properties: JsonProperties = {};
+      for (const row of rows) {
+        const key = row.key.trim();
+        if (key !== "") {
+          properties[key] = coerceValue(
+            row.value,
+            target.mode === "edit" ? target.entity.properties[key] : undefined,
+          );
+        }
+      }
+      const entity = await commands.updateEntity(target.entity.id, {
+        value: trimmed,
+        properties,
+      });
       if (entity === undefined) {
-        setError("Renaming the entity failed.");
+        setError("Saving the entity failed.");
         return;
       }
       focusAfterClose(opener);
-      onRenamed?.(entity);
+      onUpdated?.(entity);
     } catch (cause) {
       setError(failureMessage(cause));
     } finally {
@@ -122,7 +188,7 @@ export function EntityEditorDialog({
     }
   };
 
-  const title = target.mode === "create" ? "Add entity" : "Rename entity";
+  const title = target.mode === "create" ? "Add entity" : "Edit entity";
 
   return (
     <Dialog
@@ -141,7 +207,7 @@ export function EntityEditorDialog({
             Cancel
           </button>
           <button type="submit" form="entity-editor-form" className="button" disabled={saving}>
-            {saving ? "Saving" : target.mode === "create" ? "Add entity" : "Rename"}
+            {saving ? "Saving" : target.mode === "create" ? "Add entity" : "Save changes"}
           </button>
         </>
       }
@@ -169,6 +235,68 @@ export function EntityEditorDialog({
             value={platform}
             onChange={(selection) => setPlatform(selection)}
           />
+        ) : null}
+        {target.mode === "edit" ? (
+          <fieldset className="entity-editor__properties">
+            <legend>Properties</legend>
+            {rows.map((row, index) => (
+              <div className="entity-editor__property" key={`${index}-${row.key}`}>
+                <input
+                  type="text"
+                  aria-label="Property name"
+                  value={row.key}
+                  onChange={(event) =>
+                    setRows((current) =>
+                      current.map((item, at) =>
+                        at === index ? { ...item, key: event.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+                <input
+                  type="text"
+                  aria-label={`Value of ${row.key || "property"}`}
+                  value={row.key === IMAGE_PROPERTY ? "[image]" : row.value}
+                  disabled={row.key === IMAGE_PROPERTY}
+                  onChange={(event) =>
+                    setRows((current) =>
+                      current.map((item, at) =>
+                        at === index ? { ...item, value: event.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  className="button button--danger"
+                  onClick={() => setRows((current) => current.filter((_, at) => at !== index))}
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="button"
+              onClick={() => setRows((current) => [...current, { key: "", value: "" }])}
+            >
+              Add property
+            </button>
+          </fieldset>
+        ) : null}
+        {showImage ? (
+          <div className="entity-editor__image">
+            <label className="field">
+              Photo (optional, 1 MB max)
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(event) => {
+                  void setImage(event.target.files?.[0]);
+                }}
+              />
+            </label>
+          </div>
         ) : null}
       </form>
     </Dialog>

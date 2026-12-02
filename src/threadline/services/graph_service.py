@@ -46,6 +46,23 @@ class GraphService:
         entity = await self._graph.get_entity(entity_id)
         return await self._graph.rename_entity(entity_id, normalize_value(entity.type, value))
 
+    async def update_entity(
+        self,
+        entity_id: str,
+        *,
+        value: str | None = None,
+        properties: Mapping[str, JSONValue] | None = None,
+    ) -> Entity:
+        """Change one entity's value and/or analyst properties."""
+        if value is None:
+            return await self._graph.update_entity(entity_id, properties=properties)
+        entity = await self._graph.get_entity(entity_id)
+        return await self._graph.update_entity(
+            entity_id,
+            value=normalize_value(entity.type, value),
+            properties=properties,
+        )
+
     async def delete_entity(self, entity_id: str) -> None:
         """Delete one entity and everything attached to it."""
         await self._graph.delete_entity(entity_id)

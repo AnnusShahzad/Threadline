@@ -107,6 +107,27 @@ test("run updates cannot enter another investigation", () => {
   );
 });
 
+test("transform failure is shown until dismissed or the investigation changes", () => {
+  const shown = appReducer(activeState(), {
+    kind: "transformError/set",
+    label: "Domain to Subdomains",
+    message: "crt.sh could not be reached",
+  });
+  assert.deepEqual(shown.transformError, {
+    label: "Domain to Subdomains",
+    message: "crt.sh could not be reached",
+  });
+
+  const cleared = appReducer(shown, { kind: "transformError/clear" });
+  assert.equal(cleared.transformError, null);
+
+  const switched = appReducer(shown, {
+    kind: "investigation/active",
+    id: "investigation-b",
+  });
+  assert.equal(switched.transformError, null);
+});
+
 test("history push clears redo branch", () => {
   const state = appReducer(initialState, { kind: "history/push", entry: renamed });
   const withRedo = appReducer(state, { kind: "history/undo-complete", entry: renamed });

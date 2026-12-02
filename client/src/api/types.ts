@@ -31,8 +31,9 @@ export type Entity = {
   created_at: string;
 };
 
-export type EntityRename = {
-  value: string;
+export type EntityUpdate = {
+  value?: string;
+  properties?: JsonProperties;
 };
 
 export type Edge = {

@@ -6,6 +6,7 @@ export type InspectorProps = {
   observations: Observation[];
   runs: TransformRun[];
   edges: Edge[];
+  onEdit(entityId: string): void;
   onDelete(entityId: string): void;
 };
 
@@ -35,6 +36,7 @@ export const Inspector = memo(function Inspector({
   observations,
   runs,
   edges,
+  onEdit,
   onDelete,
 }: InspectorProps): React.ReactElement {
   if (entity === undefined) {
@@ -128,6 +130,9 @@ export const Inspector = memo(function Inspector({
           </ul>
         )}
 
+        <button type="button" className="button" onClick={() => onEdit(entity.id)}>
+          Edit entity
+        </button>
         <button type="button" className="button button--danger" onClick={() => onDelete(entity.id)}>
           Delete entity
         </button>

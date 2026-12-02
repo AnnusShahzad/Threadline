@@ -44,6 +44,7 @@ export type AppState = {
   plugins: PluginDescriptor[];
   selection: { entityIds: string[]; edgeIds: string[] };
   runs: TransformRun[];
+  transformError: { label: string; message: string } | null;
   settings: { available: boolean; error: string | null; items: SettingDescriptor[] };
   layout: LayoutName;
   panels: { logs: boolean };
@@ -71,6 +72,7 @@ export const initialState: AppState = {
   plugins: [],
   selection: { entityIds: [], edgeIds: [] },
   runs: [],
+  transformError: null,
   settings: { available: true, error: null, items: [] },
   layout: "grid",
   panels: { logs: false },
@@ -91,6 +93,8 @@ export type AppAction =
   | { kind: "plugins/set"; plugins: PluginDescriptor[] }
   | { kind: "selection/set"; entityIds: string[]; edgeIds: string[] }
   | { kind: "runs/upsert"; run: TransformRun }
+  | { kind: "transformError/set"; label: string; message: string }
+  | { kind: "transformError/clear" }
   | { kind: "settings/set"; available: boolean; error: string | null; items: SettingDescriptor[] }
   | { kind: "layout/set"; layout: LayoutName }
   | { kind: "logs/toggle" }
@@ -120,6 +124,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         graph: { ...EMPTY_GRAPH, investigation_id: action.id ?? "" },
         selection: { entityIds: [], edgeIds: [] },
         runs: [],
+        transformError: null,
         highlightedEntityIds: [],
       };
     case "investigation/upsert": {
@@ -138,6 +143,7 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         graph: EMPTY_GRAPH,
         selection: { entityIds: [], edgeIds: [] },
         runs: [],
+        transformError: null,
         highlightedEntityIds: [],
       };
     }
@@ -162,6 +168,10 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       const existing = state.runs.filter((run) => run.id !== action.run.id);
       return { ...state, runs: [...existing, action.run] };
     }
+    case "transformError/set":
+      return { ...state, transformError: { label: action.label, message: action.message } };
+    case "transformError/clear":
+      return { ...state, transformError: null };
     case "settings/set":
       return {
         ...state,

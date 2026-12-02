@@ -570,6 +570,45 @@ async def test_entity_rename_updates_value_and_keeps_properties(paths: Paths) ->
         await connection.close()
 
 
+async def test_entity_update_changes_value_and_properties(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Update test")
+        graph = GraphRepository(connection)
+        entity = await graph.add_entity(
+            investigation.id, "person", "Ada", {"handle": "ada", "keep": "yes"}
+        )
+
+        updated = await graph.update_entity(
+            entity.id,
+            value="Ada Lovelace",
+            properties={"handle": "ada-l", "photo": "data:image/png,x"},
+        )
+
+        assert updated.value == "Ada Lovelace"
+        assert updated.properties == {"handle": "ada-l", "photo": "data:image/png,x"}
+        stored = await graph.get_entity(entity.id)
+        assert stored.value == "Ada Lovelace"
+        assert stored.properties == updated.properties
+    finally:
+        await connection.close()
+
+
+async def test_entity_update_without_value_keeps_identity(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Property update")
+        graph = GraphRepository(connection)
+        entity = await graph.add_entity(investigation.id, "domain", "keep.example")
+
+        updated = await graph.update_entity(entity.id, properties={"note": "checked"})
+
+        assert updated.value == "keep.example"
+        assert updated.properties == {"note": "checked"}
+    finally:
+        await connection.close()
+
+
 async def test_entity_rename_rejects_duplicate_canonical_entity(paths: Paths) -> None:
     connection = await _database(paths)
     try:
@@ -627,6 +666,27 @@ async def test_graph_service_rename_normalizes_value(paths: Paths) -> None:
             await service.rename_entity(domain.id, "   ")
         with pytest.raises(NotFoundError, match="missing-entity"):
             await service.rename_entity("missing-entity", "anything.example")
+    finally:
+        await connection.close()
+
+
+async def test_graph_service_update_normalizes_value_and_sets_properties(paths: Paths) -> None:
+    connection = await _database(paths)
+    try:
+        investigation = await InvestigationRepository(connection).create("Service update")
+        graph = GraphRepository(connection)
+        person = await graph.add_entity(investigation.id, "person", "Ada")
+        service = GraphService(connection, PluginRegistryStore(PluginRegistry((), {}, {})))
+
+        updated = await service.update_entity(
+            person.id, value="  Ada Lovelace  ", properties={"photo": "data:image/png,x"}
+        )
+
+        assert updated.value == "Ada Lovelace"
+        assert updated.properties == {"photo": "data:image/png,x"}
+        only_properties = await service.update_entity(person.id, properties={"note": "seen"})
+        assert only_properties.value == updated.value
+        assert only_properties.properties == {"note": "seen"}
     finally:
         await connection.close()
 

@@ -34,6 +34,7 @@ import { StatusBar } from "./statusBar";
 import { TOOLBAR_ICONS, Toolbar, type ToolbarAction } from "./toolbar";
 import { GraphAdapter } from "../graph/cytoscapeAdapter";
 import { GraphCanvas, type ContextMenuTarget } from "../graph/GraphCanvas";
+import { EntityEditorDialog, type EntityEditorTarget } from "../panels/EntityEditorDialog";
 import { EntityPalette } from "../panels/EntityPalette";
 import { Inspector } from "../panels/Inspector";
 import { InvestigationPicker } from "../panels/InvestigationPicker";
@@ -80,6 +81,7 @@ export function AppShell(): React.ReactElement {
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const contextMenuReturnFocusRef = useRef<HTMLElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editorTarget, setEditorTarget] = useState<EntityEditorTarget | null>(null);
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
   const [shortcutSettingsOpen, setShortcutSettingsOpen] = useState(false);
   const { bindings, setBindings } = useShortcutBindings();
@@ -799,10 +801,6 @@ export function AppShell(): React.ReactElement {
     [commands],
   );
   const deleteInvestigation = useCallback((id: string) => void commands.deleteInvestigation(id), [commands]);
-  const addEntity = useCallback(
-    (typeId: string, value: string) => void commands.addEntity(typeId, value),
-    [commands],
-  );
   const deleteSelectedEntity = useCallback(
     (id: string) => {
       if (window.confirm("Delete this entity? Its incident edges and observations are removed too.")) {
@@ -817,6 +815,17 @@ export function AppShell(): React.ReactElement {
     <div className="shell">
       <MenuBar menus={menus} />
       <Toolbar actions={toolbarActions} />
+      {state.transformError === null ? null : (
+        <div className="transform-failure" role="alert">
+          <span className="transform-failure__label">Transform could not run</span>
+          <span className="transform-failure__text">
+            {state.transformError.label}: {state.transformError.message}
+          </span>
+          <button type="button" className="button" onClick={commands.clearTransformError}>
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="shell__workspace" style={workspaceStyle}>
         <aside
           className="shell__side shell__side--left"
@@ -845,7 +854,7 @@ export function AppShell(): React.ReactElement {
             collapsed={collapsedSections.entities}
             onToggle={togglePaneSection}
           >
-            <EntityPalette entityTypes={state.entityTypes} onAdd={addEntity} />
+            <EntityPalette entityTypes={state.entityTypes} />
           </CollapsiblePaneSection>
         </aside>
 
@@ -1051,6 +1060,12 @@ export function AppShell(): React.ReactElement {
               observations={state.graph.observations}
               runs={state.runs}
               edges={state.graph.edges}
+              onEdit={(id) => {
+                const entity = state.graph.entities.find((item) => item.id === id);
+                if (entity !== undefined) {
+                  setEditorTarget({ mode: "edit", entity });
+                }
+              }}
               onDelete={deleteSelectedEntity}
             />
           </CollapsiblePaneSection>
@@ -1142,6 +1157,15 @@ export function AppShell(): React.ReactElement {
           </CollapsiblePaneSection>
         </aside>
       </div>
+
+      {editorTarget === null ? null : (
+        <EntityEditorDialog
+          target={editorTarget}
+          onClose={() => setEditorTarget(null)}
+          onCreated={() => setEditorTarget(null)}
+          onUpdated={() => setEditorTarget(null)}
+        />
+      )}
 
       {state.panels.logs ? <LogDrawer logs={state.logs} onClear={commands.clearLogs} /> : null}
       <StatusBar state={state} onToggleLogs={() => commands.toggleLogs()} />

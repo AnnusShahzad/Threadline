@@ -26,11 +26,24 @@ function platformBrandIcon(platform: string, colour: string): string | null {
   const svg = decodeURIComponent(
     platformIconDataUrl(id).replace(/^data:image\/svg\+xml,/, ""),
   );
+  // Simple Icons ships viewBox only; without explicit dimensions the canvas
+  // renderer reads a 150px intrinsic size and draws the mark small and off-centre.
   const url = `data:image/svg+xml,${encodeURIComponent(
-    svg.replace("<svg ", `<svg fill="${colour}" `),
+    svg.replace("<svg ", `<svg fill="${colour}" width="24" height="24" `),
   )}`;
   brandIconCache.set(key, url);
   return url;
+}
+
+/** Person photo stored as a data URL, or null when the type icon should be used. */
+export function personPhotoUrl(
+  entity: Pick<Entity, "type" | "properties">,
+): string | null {
+  if (entity.type !== "person") {
+    return null;
+  }
+  const photo = entity.properties.image;
+  return typeof photo === "string" && photo.startsWith("data:image/") ? photo : null;
 }
 
 /**
